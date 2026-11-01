@@ -337,7 +337,8 @@
             "opgaver_hash": "9b5f1814b754",
             "pris_usd": 0.294,
             "pris_pr_bestaaet": 0.098,
-            "sek_pr_opgave": 27.7
+            "sek_pr_opgave": 27.7,
+            "tokens_ud_pr_opgave": 1788
           },
           "plugin": {
             "n": 3,
@@ -345,7 +346,8 @@
             "opgaver_hash": "9b5f1814b754",
             "pris_usd": 0.327,
             "pris_pr_bestaaet": 0.1091,
-            "sek_pr_opgave": 30.6
+            "sek_pr_opgave": 30.6,
+            "tokens_ud_pr_opgave": 2140
           }
         },
         "holdout/tasks-b": {
@@ -355,15 +357,17 @@
             "opgaver_hash": "8578c18039df",
             "pris_usd": 0.971,
             "pris_pr_bestaaet": 0.1079,
-            "sek_pr_opgave": 21.0
+            "sek_pr_opgave": 21.0,
+            "tokens_ud_pr_opgave": 1548
           },
           "plugin": {
             "n": 13,
-            "bestaaet": 8,
+            "bestaaet": 10,
             "opgaver_hash": "8578c18039df",
             "pris_usd": 0.946,
-            "pris_pr_bestaaet": 0.1182,
-            "sek_pr_opgave": 23.5
+            "pris_pr_bestaaet": 0.0946,
+            "sek_pr_opgave": 23.5,
+            "tokens_ud_pr_opgave": 1824
           }
         },
         "udvikling/tasks-a": {
@@ -374,6 +378,7 @@
             "pris_usd": 2.872,
             "pris_pr_bestaaet": 0.1026,
             "sek_pr_opgave": 19.7,
+            "tokens_ud_pr_opgave": 1314,
             "fejlede": [
               "STAT-012",
               "STAT-015",
@@ -388,6 +393,7 @@
             "pris_usd": 2.597,
             "pris_pr_bestaaet": 0.0838,
             "sek_pr_opgave": 22.3,
+            "tokens_ud_pr_opgave": 1519,
             "fejlede": [
               "STAT-016"
             ]
@@ -396,37 +402,36 @@
         "udvikling/tasks-b": {
           "basis": {
             "n": 31,
-            "bestaaet": 29,
+            "bestaaet": 30,
             "opgaver_hash": "05274c729412",
             "pris_usd": 1.92,
-            "pris_pr_bestaaet": 0.0662,
+            "pris_pr_bestaaet": 0.064,
             "sek_pr_opgave": 15.3,
+            "tokens_ud_pr_opgave": 1022,
             "fejlede": [
-              "STAT-123",
-              "STAT-132"
+              "STAT-123"
             ]
           },
           "plugin": {
             "n": 31,
-            "bestaaet": 30,
+            "bestaaet": 31,
             "opgaver_hash": "05274c729412",
             "pris_usd": 1.906,
-            "pris_pr_bestaaet": 0.0635,
+            "pris_pr_bestaaet": 0.0615,
             "sek_pr_opgave": 18.9,
-            "fejlede": [
-              "STAT-132"
-            ]
+            "tokens_ud_pr_opgave": 1289,
+            "fejlede": []
           }
         }
       },
       "kilder": {
-        "holdout/tasks-a": "F-028 @ 5213943",
-        "holdout/tasks-b": "F-028 @ 5213943",
-        "udvikling/tasks-a": "F-028 @ 5213943",
-        "udvikling/tasks-b": "F-028 @ 5213943"
+        "holdout/tasks-a": "F-024 @ 5213943",
+        "holdout/tasks-b": "F-024 @ 5213943",
+        "udvikling/tasks-a": "F-024 @ 5213943",
+        "udvikling/tasks-b": "F-024 @ 5213943"
       },
-      "opdateret": "2026-10-19",
-      "forsoeg": "F-028"
+      "opdateret": "2026-11-01",
+      "forsoeg": "F-024"
     }
   }
 }
