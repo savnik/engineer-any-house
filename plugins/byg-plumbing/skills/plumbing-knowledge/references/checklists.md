@@ -22,6 +22,7 @@
 - [ ] Brugsvandsarbejde: DS 439 (tæthedsprøvning, gennemskylning, afpropning af blindledninger) og KLS
 - [ ] Hold points er tests, der kan udføres, og er delt i "før opstart" og "før anlægget efterlades uovervåget"
 - [ ] Budgetsummer og henvisninger efterregnet
+- [ ] Rørføring i en BIM-model: frigange for hver ny eller flyttet komponent og hvert rørstykke tjekket mod ALLE elementer i modellen inden for 300 mm (inkl. isolering og drypzone over el), ikke kun en håndplukket naboliste. Efter hver rettelse, der flytter noget, gentages tjekket for de flyttede dele
 
 ## Hold point – før vægge og gulve lukkes
 - [ ] Tæthedsprøvning af vandinstallationen udført og dokumenteret efter DS 439 (dec. 2024) og producent; tomrør kontrolleret
