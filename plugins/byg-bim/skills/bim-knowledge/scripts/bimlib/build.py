@@ -46,7 +46,7 @@ from shapely.ops import unary_union
 from . import VERSION
 from .geo import (WallGeo, ccw, unit, face_frame, local_polygon, outline_from_walls, clean_ring, room_polygon,
                   roof_faces, to_face_2d, wall_joins)
-from .spec import SOURCES, STATUS, SYSTEM_KINDS
+from .spec import DOOR_CASING, DOOR_LEAF_GAP, SOURCES, STATUS, SYSTEM_KINDS
 
 NS = uuid.UUID("6f1d3c52-8a4e-4b7e-9a51-0b1d2c3e4f50")
 
@@ -643,7 +643,8 @@ class Builder:
                 type_op = self._types[a["type"]].OperationType
                 if type_op in (None, "NOTDEFINED"):
                     ent.OperationType = op  # single leaf: the handedness belongs to the occurrence
-                self._door_geo(ent, width, height, ld)
+                glass = a.get("_glas")
+                self._door_geo(ent, width, height, ld, glass)
                 kq = "Qto_DoorBaseQuantities"
                 self.elements.setdefault("_doere", {})[a["id"]] = {"aabner": op, "mod": side}
             api.spatial.assign_container(f, products=[ent], relating_structure=self.storeys[w.seg["etage"]])
@@ -651,7 +652,10 @@ class Builder:
             api.feature.add_filling(f, opening=opening, element=ent)
             api.type.assign_type(f, related_objects=[ent], relating_type=self._types[a["type"]],
                                  should_map_representations=False)
-            self.properties(ent, el, None, {"IsExternal": bool(w.seg.get("_ude"))}, "aabninger")
+            props = {"IsExternal": bool(w.seg.get("_ude"))}
+            if a["_klasse"] == "doer" and glass:
+                props["GlazingAreaFraction"] = round(glass[2] * glass[3] / (width * height), 4)
+            self.properties(ent, el, None, props, "aabninger")
             self.elements[a["id"]] = {"guid": ent.GlobalId, "klasse": ent.is_a(), "etage": w.seg["etage"],
                                        "status": a["status"], "kilde": str(a["kilde"])[:1], **info}
             self._qto(ent, kq, {"Width": width, "Height": height, "Area": width * height / 1e6})
@@ -672,11 +676,12 @@ class Builder:
         prof = self.b.profile(self.b.polyline([(0.0, 0.0), (dx, 0.0), (dx, dy), (0.0, dy)], closed=True))
         return self.b.extrude(prof, magnitude=float(dz), position=(float(x0), float(y0), float(z0)))
 
-    def _frame_xz(self, pts, holes, ld):
-        """Profile in the xz plane (x along the wall, z up) extruded through y = 0…ld."""
+    def _frame_xz(self, pts, holes, ld, y1=None):
+        """Profile in the xz plane (x along the wall, z up) extruded through y = 0…ld (or y1 − ld…y1)."""
+        y1 = ld if y1 is None else y1
         outer = self.b.polyline([tuple(map(float, q)) for q in ccw(pts)], closed=True)
         inner = [self.b.polyline([tuple(map(float, q)) for q in ccw(h)[::-1]], closed=True) for h in holes]
-        return self.b.extrude(self.b.profile(outer, inner_curves=inner), magnitude=float(ld), position=(0.0, float(ld), 0.0),
+        return self.b.extrude(self.b.profile(outer, inner_curves=inner), magnitude=float(ld), position=(0.0, float(y1), 0.0),
                               position_z_axis=(0.0, -1.0, 0.0), position_x_axis=(1.0, 0.0, 0.0))
 
     def _window_geo(self, ent, W, H, ld, panes, k=60.0):
@@ -689,12 +694,25 @@ class Builder:
         self._paint(rep, "IfcWindow", *CLASS_COLOUR["IfcWindow"])
         return rep
 
-    def _door_geo(self, ent, W, H, ld, k=60.0):
-        """Frame (U) and closed door leaf. The swing direction lives in OperationType and the door's local +y."""
+    def _door_geo(self, ent, W, H, ld, glass=None, k=DOOR_CASING, gap=DOOR_LEAF_GAP):
+        """Frame (U) and closed door leaf. The swing direction lives in OperationType and the door's local +y.
+        `glass` = (x0, z0, width, height) in the door's frame: the leaf gets a hole with a transparent pane in it,
+        styled like window glass, so the door can be seen through. Still one IfcDoor with one Body representation."""
         casing = self._frame_xz([(0, 0), (k, 0), (k, H - k), (W - k, H - k), (W - k, 0), (W, 0), (W, H), (0, H)], [], ld)
-        leaf = self._box(k + 3, ld / 2 - 20, 0, W - 2 * k - 6, 40, H - k - 3)
-        rep = self._rep(ent, [casing, leaf])
-        self._paint(rep, "IfcDoor", *CLASS_COLOUR["IfcDoor"])
+        if not glass:
+            leaf = self._box(k + gap, ld / 2 - 20, 0, W - 2 * k - 2 * gap, 40, H - k - gap)
+            rep = self._rep(ent, [casing, leaf])
+            self._paint(rep, "IfcDoor", *CLASS_COLOUR["IfcDoor"])
+            return rep
+        gx, gz, gw, gh = glass
+        x0, x1, z1 = k + gap, W - k - gap, H - k - gap
+        leaf = self._frame_xz([(x0, 0), (x1, 0), (x1, z1), (x0, z1)],
+                              [[(gx, gz), (gx + gw, gz), (gx + gw, gz + gh), (gx, gz + gh)]], 40, y1=ld / 2 + 20)
+        pane = self._box(gx, ld / 2 - 4, gz, gw, 8, gh)
+        rep = self._rep(ent, [casing, pane, leaf])  # the leaf last: an element's single colour is read from the last item
+        wood = self.style("farve:IfcDoor", *CLASS_COLOUR["IfcDoor"])
+        for item, style in ((casing, wood), (leaf, wood), (pane, self.style("farve:IfcWindow", *CLASS_COLOUR["IfcWindow"]))):
+            api.style.assign_item_style(self.f, item=item, style=style)
         return rep
 
     def _length(self, w):
