@@ -10,10 +10,12 @@ EXCLUDE = ["IfcOpeningElement", "IfcAnnotation", "IfcGrid", "IfcVirtualElement"]
 
 
 class Shape:
-    __slots__ = ("ent", "id", "tag", "ifc_class", "storey", "status", "source", "v", "f", "zmin", "zmax", "name", "pre")
+    __slots__ = ("ent", "id", "tag", "ifc_class", "storey", "status", "source", "v", "f", "zmin", "zmax", "name", "pre",
+                 "face_rgb")
 
-    def __init__(self, ent, v, f, meta):
+    def __init__(self, ent, v, f, meta, face_rgb=None):
         self.ent, self.v, self.f = ent, v, f
+        self.face_rgb = face_rgb  # (n faces, 3) only when the element has parts in different styles (a door with glass)
         self.id = ent.id()
         self.ifc_class = ent.is_a()
         self.tag = getattr(ent, "Tag", None) or (ent.Name if ent.is_a("IfcSpace") else None) or ent.GlobalId
@@ -50,6 +52,15 @@ def meta(ent):
     return (st, status, source)
 
 
+def _face_rgb(geometry, n):
+    """Colour per triangle from the item styles, or None when the whole element has one style."""
+    mats, ids = geometry.materials, np.array(geometry.material_ids, dtype=np.int64)
+    if len(mats) < 2 or len(ids) != n or ids.min() < 0 or len(np.unique(ids)) < 2:
+        return None
+    rgb = np.array([[m.diffuse.r(), m.diffuse.g(), m.diffuse.b()] for m in mats], dtype=float)
+    return rgb[ids]
+
+
 def fetch_shapes(f, include_spaces=True, errors=None):
     """All elements with Body geometry as Shape objects (mm, world coordinates)."""
     s = ifcopenshell.geom.settings()
@@ -72,7 +83,7 @@ def fetch_shapes(f, include_spaces=True, errors=None):
             v = np.array(sh.geometry.verts, dtype=float).reshape(-1, 3) * scale
             fa = np.array(sh.geometry.faces, dtype=np.int64).reshape(-1, 3)
             if len(fa):
-                shapes.append(Shape(ent, v, fa, meta(ent)))
+                shapes.append(Shape(ent, v, fa, meta(ent), _face_rgb(sh.geometry, len(fa))))
                 seen_ok.add(sh.id)
             if not it.next():
                 break
