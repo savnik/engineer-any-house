@@ -420,8 +420,12 @@ def raster(shapes, R, bounds, px_per_mm, clip=None, faded=False, ids_only=False)
     nrm = np.zeros((H, W, 3))
     for k, fm in enumerate(shapes):
         P = fm.v[fm.f]
+        # parts in their own styles (glass in a door) keep their colours; a status colour covers the whole element
+        part = getattr(fm, "face_rgb", None) if fm.status not in STATUS_COLOUR else None
         if clip is not None:
-            P = P[(P @ clip[0] - clip[1]).max(axis=1) > 0]
+            keep = (P @ clip[0] - clip[1]).max(axis=1) > 0
+            P = P[keep]
+            part = part[keep] if part is not None else None
         if not len(P):
             continue
         X = (P @ u - x0) * s
@@ -432,6 +436,7 @@ def raster(shapes, R, bounds, px_per_mm, clip=None, faded=False, ids_only=False)
         base = _colour(fm)
         if faded:
             base = base * 0.35 + 0.6
+            part = part * 0.35 + 0.6 if part is not None else None
         light = 0.55 + 0.45 * np.abs(N @ (np.array([-0.4, -0.6, 0.7]) / np.linalg.norm([-0.4, -0.6, 0.7])))
         for t in range(len(P)):
             xs, ys, zs = X[t], Y[t], Z[t]
@@ -453,7 +458,7 @@ def raster(shapes, R, bounds, px_per_mm, clip=None, faded=False, ids_only=False)
             if not m.any():
                 continue
             sub[m] = z[m]
-            colour[b0:b1 + 1, a0:a1 + 1][m] = np.clip(base * light[t], 0, 1)
+            colour[b0:b1 + 1, a0:a1 + 1][m] = np.clip((base if part is None else part[t]) * light[t], 0, 1)
             eid[b0:b1 + 1, a0:a1 + 1][m] = k
             nrm[b0:b1 + 1, a0:a1 + 1][m] = N[t]
     edges = np.zeros((H, W), bool)
