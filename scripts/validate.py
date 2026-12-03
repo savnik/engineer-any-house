@@ -44,7 +44,7 @@ def frontmatter(path: pathlib.Path) -> dict | None:
 # bim.py/fem.py: only module-level imports (their libraries are imported after switching into the venv).
 STDLIB_ONLY = ["plugins/*/hooks/*.py", "scripts/hooks/*.py", "shared/environment.py",
               "plugins/*/skills/*/scripts/environment.py", "plugins/*/skills/*/scripts/statik.py",
-              "plugins/*/skills/*/scripts/el.py"]
+              "plugins/*/skills/*/scripts/el.py", "plugins/*/skills/*/scripts/doctor.py"]
 STDLIB_ONLY_TOP = ["plugins/*/skills/*/scripts/bim.py", "plugins/*/skills/*/scripts/fem.py"]
 
 
@@ -270,6 +270,12 @@ def main() -> int:
     r = subprocess.run([sys.executable, str(ROOT / "tests" / "test_frames.py")], capture_output=True, text=True)
     if r.returncode:
         ERRORS.append("Rammefilerne (references/frames.md: format, status eller ID'er) fejlede:\n" + r.stdout[-2000:])
+    r = subprocess.run([sys.executable, str(ROOT / "tests" / "test_usage.py")], capture_output=True, text=True)
+    if r.returncode:
+        ERRORS.append("Tests af forbrugsmålingen (scripts/usage.py) fejlede:\n" + r.stdout[-2000:])
+    r = subprocess.run([sys.executable, str(ROOT / "tests" / "test_doctor.py")], capture_output=True, text=True)
+    if r.returncode:
+        ERRORS.append("Tests af /byg:doctor fejlede:\n" + r.stdout[-2000:])
     r = subprocess.run([sys.executable, str(ROOT / "scripts" / "check_data.py")], capture_output=True, text=True)
     if r.returncode:
         ERRORS.append("Dataseparation – sagsdata eller hemmeligheder i repoet:\n" + r.stdout[-2000:])
