@@ -280,6 +280,38 @@ def main() -> int:
             if not ok:
                 ERRORS.append(f"{name}: {r}")
 
+        # Context stop: from 300k a trade call on a NEW deliverable ID is denied until the user writes "Continue here"
+        C = {"session_id": "s-ctx", "cwd": str(cwd)}
+
+        def new_call(nr: str, n: int, sid_data=C, agent=FAG):
+            return {**sid_data, "transcript_path": main_thread(n),
+                    "tool_input": {"subagent_type": agent, "prompt": f"DELIVERABLE: 2026-09-25-bad/plumbing/{nr}"}}
+
+        expect("ny leverance under 300k tilladt", call_raw("pretool", new_call("61", 250_000), env), "tilladt")
+        r = call_raw("pretool", new_call("62", 320_000), env)
+        expect("ny leverance over 300k afvises", r, "afvist")
+        reason = (r or {}).get("hookSpecificOutput", {}).get("permissionDecisionReason", "")
+        ok = "Continue here" in reason and "/byg:status 2026-09-25-bad" in reason
+        print(("OK   " if ok else "FEJL ") + "afvisningen nævner ny session og 'Continue here'")
+        if not ok:
+            ERRORS.append(f"kontekststop-tekst: {r}")
+        expect("genforsøg af igangværende leverance over 300k tilladt", call_raw("pretool", new_call("61", 320_000), env), "tilladt")
+        call_raw("subagentstop", {**C, "agent_type": FAG,
+                                  "agent_transcript_path": transcript("DELIVERABLE: 2026-09-25-bad/plumbing/61")}, env)
+        expect("kontrolkald over 300k tilladt", call_raw("pretool", new_call("61", 320_000, agent=KON), env), "tilladt")
+        r = call_raw("prompt", {**C, "prompt": "Continue here", "transcript_path": main_thread(320_000)}, env)
+        ctx = (r or {}).get("hookSpecificOutput", {}).get("additionalContext", "")
+        ok = "fortsætte i denne session" in ctx and "afviser hooken" not in ctx
+        print(("OK   " if ok else "FEJL ") + "'Continue here' registreres uden stop-besked i samme tur")
+        if not ok:
+            ERRORS.append(f"continue here: {r}")
+        expect("ny leverance efter 'Continue here' tilladt", call_raw("pretool", new_call("62", 350_000), env), "tilladt")
+        expect("ny leverance afvises igen ved næste trin (400k+)", call_raw("pretool", new_call("63", 410_000), env), "afvist")
+        expect("'Continue here' i én session gælder ikke en anden",
+               call_raw("pretool", new_call("64", 320_000, {"session_id": "s-ctx2", "cwd": str(cwd)}), env), "afvist")
+        expect("ny leverance uden transskript påvirkes ikke", call_raw("pretool", {**C, "tool_input": {
+            "subagent_type": FAG, "prompt": "DELIVERABLE: 2026-09-25-bad/plumbing/65"}}, env), "tilladt")
+
         # Safe compact: PreCompact gives summary instructions, SessionStart(compact) reloads the case
         (case_dir / "status.md").write_text("# Status\nFase: 2\nNæste skridt: tæthedsprøvning\n" + "x" * 20_000, encoding="utf-8")
 

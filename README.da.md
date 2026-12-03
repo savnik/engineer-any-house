@@ -58,6 +58,7 @@ Installér **enten** marketplacet **eller** den samlede pakke – ikke begge (be
 | `/byg:ask <fag> <spørgsmål>` | Hurtigt fagspørgsmål med kontrolleret svar |
 | `/byg:lessons [sag]` | Høst erfaringer og RCA-læring til videnbanken |
 | `/byg:new-trade <fag-id>` | Opret nyt fag med kontrolagent |
+| `/byg:doctor [byg-cases]` | Tjek uden at ændre noget: Python, plugin-versioner, hooks, kontroltilstand, BIM- og FEM-miljø, sagsmappe |
 
 Projektlederen kan også køre som hovedagent: `claude --agent byg:project-manager`. Fagagenterne kan kaldes direkte (fx `@byg-plumbing:plumber`), men kaldet skal have en `DELIVERABLE:`-linje, og svaret kontrolleres – hooken fortæller hvordan.
 
@@ -81,7 +82,7 @@ Hooks i `byg-review` håndhæver: leverance-ID, rækkefølge (fag før kontrol),
 
 I **claude.ai-chat** kører hverken subagenter eller hooks; der markeres svar som "IKKE UAFHÆNGIGT KVALITETSKONTROLLERET".
 
-**Hold sessionerne korte.** Hvert svar læser hele samtalen igen, så en lang session gør selv korte spørgsmål dyre. Brug én session pr. opgave, og fortsæt en sag i en ny session med `/byg:status <sag-id>`. Sagsmappen husker resten. Hooken minder dig om det, når samtalen passerer ca. 200k tokens. Mål forbruget ved at køre `python3 <engineer-any-house>/scripts/usage.py --since <dato>` fra din arbejdsmappe.
+**Hold sessionerne korte.** Hvert svar læser hele samtalen igen, så en lang session gør selv korte spørgsmål dyre. Brug én session pr. opgave, og fortsæt en sag i en ny session med `/byg:status <sag-id>`. Sagsmappen husker resten. Hooken minder dig om det, når samtalen passerer ca. 200k tokens. Fra 300k starter den ikke nye leverancer i sessionen (igangværende kan gøres færdige), før du selv skriver `Continue here`; det gælder, til samtalen er vokset med 100k. Mål forbruget ved at køre `python3 <engineer-any-house>/scripts/usage.py --since <dato>` fra din arbejdsmappe.
 
 ## Viden og forankring
 1. **Kanon** i pluginenes `references/` (normgrundlag med status V/T, faglig praksis, tjeklister, erfaringsblade) og kontrolviden i `byg-review`.
@@ -119,7 +120,7 @@ scripts/package.py               bygger dist/cowork/*.plugin, samlet byg.plugin 
 scripts/release.py             udgivelse (gren udgivelse/<version> → PR): hæver versioner ud fra release-notes/ og skriver CHANGELOG.md
 .github/workflows/ci.yml     CI på hver PR: validate.py --claude, ruff, bim-tests og fem-self-test (krævet før merge til main)
 release-notes/               én note pr. gren: hvilke plugins der ændres (patch/minor/major) og hvorfor
-scripts/usage.py           måler token- og tidsforbrug fra de lokale transskripter (hovedtråd, fag, kontrol, retur, svarlængde); --since/--until
+scripts/usage.py           måler token- og tidsforbrug fra de lokale transskripter (hovedtråd, fag, kontrol, retur, kald og topkontekst pr. agenttype, genlæsninger, svarlængde); --since/--until
 scripts/effort_ab.py         A/B-test af agenternes effort med pluginets evals (koster tokens)
 scripts/eval_trade.py          kører et fag-plugins evals uden byg-review-afhængigheden (koster tokens)
 scripts/review_ab.py         kontrol-armen: måler kontrollens præcision og nettogevinst på eksamenssættet (koster tokens)
