@@ -9,7 +9,10 @@ Shows:
 - weighted usage per part (main thread, trade agents, review agents, others)
 - the main thread's context per call (median and max)
 - share of trade and review tokens in attempts 2–3 (retry)
-- usage per agent type (runs, weighted total and per run)
+- usage per agent type (runs, weighted total and per run, API calls per run and peak context per run)
+- file reads per part: re-reads of a file the run has not written or edited since the last read, and how many of
+  them were full reads (no offset/limit). Files changed through Bash (a tool that regenerates them) still count as
+  re-reads, so the tool-running agents (bim-modeller, structural-engineer) read a little high
 - image and PDF reads and Edit rounds (API calls with only Edits) per run (median, p90 and runs over the protocol cap)
 - page fetches repeated within a run and across runs, and status calls in the main thread
 - answer length: final answer (the main thread's answer to the user, the subagents' report) and text between tool calls
@@ -89,6 +92,36 @@ def reads(r) -> tuple:
             r["edit_rounds"])
 
 
+def rereads(r) -> tuple:
+    """(file reads, re-reads of a file the run has not changed since, of which full reads without offset/limit)."""
+    seen, total, again, full = set(), 0, 0, 0
+    for name, i in r["tools"]:
+        path = i.get("file_path")
+        if not path:
+            continue
+        if name in ("Write", "Edit", "MultiEdit"):
+            seen.discard(path)   # the run changed the file: reading it again is legitimate
+        elif name == "Read":
+            total += 1
+            if path in seen:
+                again += 1
+                full += "offset" not in i and "limit" not in i
+            seen.add(path)
+    return total, again, full
+
+
+def part_of(agent_type: str) -> str:
+    """Review agents are named <trade>-review (before 2026-11: <fag>-kontrol); other byg agents are trade agents."""
+    base = agent_type.split(":")[-1]
+    if not agent_type.startswith("byg"):
+        return "øvrige"
+    return "kontrolagenter" if base.endswith(("-review", "-kontrol")) else "fagagenter"
+
+
+def peak_context(r) -> int:
+    return max((sum(u[k] for k in CONTEXT_KEYS) for u in r["calls"]), default=0)
+
+
 def p90(xs) -> int:
     xs = sorted(xs)
     return xs[int(0.9 * (len(xs) - 1))] if xs else 0
@@ -128,7 +161,7 @@ def main() -> int:
             r = read_transcript(sub)
             if not r["calls"]:
                 continue
-            part = "kontrolagenter" if "-kontrol" in agent_type else "fagagenter" if agent_type.startswith("byg") else "øvrige"
+            part = part_of(agent_type)
             r["type"] = agent_type.split(":")[-1] or "ukendt"
             parts[part].append(r)
             urls = [i.get("url") for n, i in r["tools"] if n == "WebFetch"]
@@ -168,10 +201,13 @@ def main() -> int:
     for part in ("fagagenter", "kontrolagenter", "øvrige"):
         for r in parts[part]:
             types[r["type"]].append(r)
-    print(f"\n{'Agenttype':22} {'kørsler':>7} {'vægtet':>8} {'andel':>6} {'pr. kørsel':>10}")
+    print(f"\n{'Agenttype':22} {'kørsler':>7} {'vægtet':>8} {'andel':>6} {'pr. kørsel':>10} {'kald med./maks.':>16} "
+          f"{'topkontekst med./maks.':>23}")
     for agent_type, rs in sorted(types.items(), key=lambda x: -sum(weighted(r["calls"]) for r in x[1])):
         v = sum(weighted(r["calls"]) for r in rs)
-        print(f"{agent_type:22} {len(rs):7} {v / 1e6:7.1f}M {100 * v / total:5.0f} % {v / len(rs) / 1e6:9.2f}M")
+        calls, peaks = [len(r["calls"]) for r in rs], [peak_context(r) / 1e3 for r in rs]
+        print(f"{agent_type:22} {len(rs):7} {v / 1e6:7.1f}M {100 * v / total:5.0f} % {v / len(rs) / 1e6:9.2f}M "
+              f"{statistics.median(calls):9.0f} / {max(calls):4} {statistics.median(peaks):14.0f}k / {max(peaks):4.0f}k")
 
     print(f"\nLæsninger pr. kørsel (median / p90 / kørsler over loftet; loft: {IMAGE_CAP} billeder, "
           f"ca. {EDIT_CAP} Edit-runder)")
@@ -182,6 +218,12 @@ def main() -> int:
             print(f"{part:16} {statistics.median(b):3.0f} / {p90(b):3} / {sum(x > IMAGE_CAP for x in b):2} "
                   f"{statistics.median(pdf):3.0f} / {p90(pdf):3} "
                   f"{statistics.median(e):3.0f} / {p90(e):3} / {sum(x > EDIT_CAP for x in e):2}")
+    print("\nFillæsninger (protokol: hver fil højst én gang pr. kald; genlæst = filen er ikke ændret af kørslen siden sidst)")
+    print(f"{'Del':16} {'læsninger':>9} {'genlæst':>8} {'heraf hele filen':>17}")
+    for part in ("fagagenter", "kontrolagenter", "øvrige"):
+        if parts[part]:
+            n, again, full = (sum(x) for x in zip(*(rereads(r) for r in parts[part])))
+            print(f"{part:16} {n:9} {again:8} {full:17}" + (f"  ({100 * full / n:.0f} % af læsningerne)" if n else ""))
     print(f"\nSvarlængde i tegn (mål for median: {TARGET_TEXT})")
     print(f"{'Del':16} {'slutsvar':>8} {'median':>7} {'p90':>7} {'mellemtekst/kørsel':>19}")
     for part in ("hovedtråd", "fagagenter", "kontrolagenter", "øvrige"):

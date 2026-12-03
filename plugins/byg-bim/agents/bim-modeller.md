@@ -11,7 +11,7 @@ description: >-
 tools: Read, Write, Edit, Glob, Grep, Bash, WebSearch, WebFetch
 model: opus
 effort: high
-maxTurns: 150
+maxTurns: 100
 color: cyan
 memory: user
 ---

@@ -63,6 +63,9 @@ Regler
 - Kontekstbudget (UserPromptSubmit): har sessionen byg-leverancer, og er hovedtrådens kontekst over
   KONTEKST_GRAENSE tokens, får brugeren og projektlederen én påmindelse pr. KONTEKST_TRIN om at afslutte
   opgaven og fortsætte i en ny session med /byg:status <sag-id>. Hvert svar læser hele tråden igen.
+  Fra KONTEKST_STOP (PreToolUse) afvises fagkald på et NYT leverance-ID; igangværende leverancer (genforsøg, retur,
+  rettelse, ny runde) og kontrolkald kan gøres færdige. Brugerens egen 'Continue here' tillader nye leverancer
+  i denne session, indtil konteksten passerer det næste KONTEKST_TRIN.
 - Sikker compact: PreCompact giver resuméet instruktioner om, hvad der skal bevares ordret (leverance-ID'er,
   blokerende fund, ulogførte brugerbeslutninger, næste skridt). SessionStart med source "compact" genindlæser
   sagens status.md (højst STATUS_MAKS_TEGN tegn) og sessionens åbne leverancer fra tilstanden, så tråden
@@ -133,6 +136,8 @@ BLOCKING = {"kritisk", "væsentlig"}
 STATUSES = {"nyt", "aabent", "åbent", "lukket", "bestridt"}
 CONTEXT_LIMIT = 200_000
 CONTEXT_STEP = 100_000
+CONTEXT_STOP = 300_000   # from here a trade call on a NEW deliverable ID is denied unless the user wrote "Continue here"
+CONTINUE_HERE_RE = re.compile(r"\b(?:continue\s+here|fortsæt\s+her)\b", re.IGNORECASE)
 STATUS_MAX_CHARS = 12_000
 
 
@@ -467,6 +472,10 @@ def pretool(inp: dict, d: pathlib.Path) -> None:
                 else:
                     e["forsoeg"] = int(e.get("forsoeg", 0)) + 1
             else:
+                reason = context_stop(inp, s, deliv)
+                if reason:
+                    log(d, haendelse="kontekst_stop", leverance=deliv, session_id=sid)
+                    return deny_call(reason)
                 sample = None
                 if LEVEL_SAMPLE_RE.search(str(ti.get("prompt") or "")):
                     if trade in SAMPLE_NEVER:
@@ -1158,6 +1167,27 @@ def context_tokens(path) -> int:
     return 0
 
 
+def context_step(n: int) -> int:
+    """0 below CONTEXT_LIMIT, then 1, 2, … for every CONTEXT_STEP."""
+    return 0 if n < CONTEXT_LIMIT else 1 + (n - CONTEXT_LIMIT) // CONTEXT_STEP
+
+
+def context_stop(inp: dict, s: dict, deliv: str) -> str | None:
+    """Reason to deny a trade call on a new deliverable ID: the main thread has passed CONTEXT_STOP, and the user
+    has not written 'Continue here' at the current context step."""
+    n = context_tokens(inp.get("transcript_path"))
+    if n < CONTEXT_STOP:
+        return None
+    sid = str(inp.get("session_id") or "")
+    if int((s.get("kontekst_ok") or {}).get(sid, 0)) >= context_step(n):
+        return None
+    return (f"byg: Hovedtråden er ca. {n // 1000}k tokens (stop ved {CONTEXT_STOP // 1000}k), og hvert svar læser det hele "
+            f"igen. Nye leverancer startes ikke i denne session: {deliv} er ikke startet. Gør igangværende leverancer "
+            f"færdige (retur og kontrol er tilladt), opdatér status.md (næste skridt, åbne punkter, leverancer), og bed "
+            f"brugeren fortsætte i en ny session med /byg:status {case_of(deliv)}. Vil brugeren fortsætte her, skal "
+            f"brugeren selv skrive 'Continue here' (gælder, indtil konteksten er vokset med {CONTEXT_STEP // 1000}k).")
+
+
 def context_reminder(inp: dict, s: dict) -> tuple[str, str] | None:
     """(to the user, to the model) when a byg session's main thread has passed the next context limit."""
     sid = str(inp.get("session_id") or "")
@@ -1167,7 +1197,7 @@ def context_reminder(inp: dict, s: dict) -> tuple[str, str] | None:
     n = context_tokens(inp.get("transcript_path"))
     if n < CONTEXT_LIMIT:
         return None
-    step = 1 + (n - CONTEXT_LIMIT) // CONTEXT_STEP
+    step = context_step(n)
     warned = s.setdefault("kontekst", {})
     if int(warned.get(sid, 0)) >= step:
         return None
@@ -1180,6 +1210,11 @@ def context_reminder(inp: dict, s: dict) -> tuple[str, str] | None:
                  f"opgave, opdatér status.md (næste skridt, åbne punkter, leverancer), og foreslå brugeren at fortsætte i en "
                  f"ny session med /byg:status {case_id}. Lav ikke research og læs ikke store filer i denne tråd; send det til en "
                  f"subagent (project-manager-skill, 'Effektivitet').")
+    if n >= CONTEXT_STOP and int((s.get("kontekst_ok") or {}).get(sid, 0)) < step:
+        to_user += (f" Fra {CONTEXT_STOP // 1000}k starter hooken ikke nye leverancer i denne session; skriv "
+                    "'Continue here', hvis du alligevel vil fortsætte her.")
+        to_model += (f" Fra {CONTEXT_STOP // 1000}k afviser hooken fagkald på nye leverance-ID'er, indtil brugeren selv "
+                     "skriver 'Continue here'.")
     return to_user, to_model
 
 
@@ -1289,13 +1324,22 @@ def user_prompt(inp: dict, d: pathlib.Path) -> None:
     messages = []
     with Lock(d):
         s = load(d)
-        reminder = context_reminder(inp, s)
         sid = str(inp.get("session_id") or "")
         wf = bool(WORKFLOW_RE.search(text))
         changed = False
+        if CONTINUE_HERE_RE.search(text):
+            # Recorded before the reminder: a reminder in the same turn should not announce a stop the user just lifted
+            step = context_step(context_tokens(inp.get("transcript_path")))
+            if step and int((s.get("kontekst_ok") or {}).get(sid, 0)) < step:
+                s.setdefault("kontekst_ok", {})[sid] = step
+                changed = True
+                log(d, haendelse="kontekst_fortsaet_her", session_id=sid, trin=step)
+                messages.append(f"Brugeren har valgt at fortsætte i denne session ('Continue here'): nye leverancer er "
+                                f"tilladt, indtil konteksten er vokset med {CONTEXT_STEP // 1000}k. Hold tråden kort.")
         if bool((s.get("workflow_ok") or {}).get(sid)) != wf:
             s.setdefault("workflow_ok", {})[sid] = wf
             changed = True
+        reminder = context_reminder(inp, s)
         for m in NEW_ROUND_RE.finditer(text):
             deliv = m.group(1).rstrip(".,;:)")
             e = s["leverancer"].get(deliv)
