@@ -1,5 +1,20 @@
 # Ændringslog
 
+## 2.2.0 – 2026-12-03
+
+- `byg` 1.1.0 → 1.2.0
+- `byg-bim` 1.0.1 → 1.1.0
+- `byg-review` 1.1.0 → 1.2.0
+
+### doer-glasfelt (byg-bim)
+Døre kan få et rigtigt glasfelt: `glas: {bredde, hoejde, underkant}` på en dørtype (eller som overstyring på den enkelte dør, `glas: false` = massivt blad) bygger dørbladet med et hul og en gennemsigtig rude i samme glasstil som vinduer, så man kan se gennem døren i IFC-viseren, og facade og 3D viser ruden. Døren er stadig én IfcDoor med uændrede mål, slag og placering, og `Pset_DoorCommon.GlazingAreaFraction` sættes. Ruden skal ligge inden for dørbladet (SPEC-FEJL ellers). Vinduesfelterne `felter` og `ramme` på en dørtype blev før ignoreret i stilhed og er nu en SPEC-FEJL. Modeller uden `glas` bygges uændret.
+
+### portal-learnings (byg, byg-bim, byg-review)
+Kontekststop: fra 300k tokens i hovedtråden afviser hooken fagkald på nye leverance-ID'er (igangværende leverancer og kontrol kan gøres færdige), indtil brugeren selv skriver `Continue here`; det gælder til næste 100k-trin. Ny `/byg:doctor`: tjek uden at ændre noget af Python, plugin-versioner (også samme version med andet indhold end marketplacet), hooks, kontroltilstand, BIM- og FEM-miljø og sagsmappe. `bim-modeller` har `maxTurns` 100 (før 150). `scripts/usage.py` tæller igen kontrolagenterne for sig (fejl efter omdøbningen til `-review`) og viser kald og topkontekst pr. agenttype og genlæsninger af filer. Ny `CLAUDE.md` i roden med repoets regler og valideringskommandoer.
+
+### review-level-none (byg, byg-review)
+Kontrol udeladt for hurtige spørgsmål: et fagkald med `REVIEW-LEVEL: none` (eller `review_gate.py skip <id> --grund "…"` efter afleveringen) afslutter leverancen som `udeladt` uden kontrolagent. Stop-hooken blokerer ikke længere, men viser leverancen én gang. Status og case-git viser grunden, og den registreres i `quality/<id>__udeladt.json`. Forslag flettes ikke, og notatet beskyttes ikke. Et senere kontrolkald på samme ID er forsøg 1. Afvises for el, statik og BIM, i fase 3+ og for leverancer med forslag til fælles sagsfiler. Projektlederen bruger det til hurtige spørgsmål, når bygherren har bedt om det (quality-review, afsnit 2b).
+
 ## 2.1.0 – 2026-11-21
 
 - `byg` 1.0.0 → 1.1.0
