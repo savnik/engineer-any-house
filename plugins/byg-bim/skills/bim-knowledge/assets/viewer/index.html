@@ -50,7 +50,7 @@
     <span class="legend"><span style="background:var(--sel)"></span>valgt <span style="background:var(--chg);margin-left:8px"></span>ændret i forslaget</span>
     <span id="status">Forbinder …</span>
   </header>
-  <div id="view"><div id="hint">Klik: vælg (klik igen: fravælg) · Shift-klik: flere · Piletaster: flyt (Shift: hurtigt, Alt+↑↓: frem/tilbage) · Dobbeltklik: drej om punktet · Hjul: zoom mod markøren · Esc: ryd · H: skjul valgte · G: fremhæv · F: vis hele · træk: drej · højreklik-træk: flyt</div></div>
+  <div id="view"><div id="hint">Klik: vælg (klik igen: fravælg) · Shift-klik: flere · Piletaster: flyt (Alt+↑↓: frem/tilbage, Shift: hurtigt) · Dobbeltklik: drej om punktet · Hjul: zoom mod markøren (Shift: hurtigt) · Esc: ryd · H: skjul valgte · G: fremhæv · F: vis hele · træk: drej · højreklik-træk: flyt</div></div>
   <aside>
     <h2>Valgt</h2>
     <div id="sel"><p class="muted">Klik på et element i modellen.</p></div>
@@ -301,6 +301,22 @@ function nudge(key, big, depth) {
   const move = dir.clone().multiplyScalar(sign * step);
   camera.position.add(move); controls.target.add(move);
 }
+
+// Shift + wheel: fast zoom towards the cursor. Handled here because macOS turns Shift+wheel into a sideways scroll
+// (deltaX), which OrbitControls ignores. Camera and orbit point move together, so it never gets stuck at the centre.
+view.addEventListener("wheel", (e) => {   // on the parent, capture phase: runs before OrbitControls
+  if (!e.shiftKey) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  const delta = e.deltaY || e.deltaX;
+  if (!delta) return;
+  const r = renderer.domElement.getBoundingClientRect();
+  ptr.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+  ray.setFromCamera(ptr, camera);
+  const step = camera.position.distanceTo(controls.target) * 0.25 * (delta < 0 ? 1 : -1);
+  const move = ray.ray.direction.clone().multiplyScalar(step);
+  camera.position.add(move); controls.target.add(move);
+  scheduleSave();
+}, { capture: true, passive: false });
 
 function hideSelected() { for (const t of S.selected) S.hidden.add(t); S.selected.clear(); selectionChanged(); }
 function showAll() { S.hidden.clear(); S.hiddenStoreys.clear(); renderStoreys((S.models.find((m) => m.navn === S.model) || {}).etager || {}); applyStyles(); }
