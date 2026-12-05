@@ -80,13 +80,11 @@ scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8a80, 2.2));
 const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(30, 60, 20); scene.add(sun);
 const camera = new THREE.PerspectiveCamera(45, 1, 0.05, 5000);
 const controls = new OrbitControls(camera, renderer.domElement);
-// Snappy navigation: little inertia, zoom towards the cursor, faster zoom/rotate/pan.
+// Snappy navigation: little inertia, faster rotate/pan (zoom: see the wheel handler below).
 controls.enableDamping = true;
 controls.dampingFactor = 0.25;
 controls.rotateSpeed = 1.1;
-controls.zoomSpeed = 2.0;
 controls.panSpeed = 1.3;
-controls.zoomToCursor = true;
 controls.screenSpacePanning = true;
 const loader = new GLTFLoader();
 
@@ -159,7 +157,8 @@ async function loadModel(name) {
   renderStoreys(entry.etager || {});
   applyStyles();
   renderStatus();
-  if (!S.fitted) fit();   // only the first model is fitted; after that the camera stays put (F / "Vis hele" refits)
+  if (!S.fitted) fit();
+  else S.size = new THREE.Box3().setFromObject(S.root).getSize(new THREE.Vector3()).length();   // only the first model is fitted; after that the camera stays put (F / "Vis hele" refits)
   renderSelection();
 }
 
@@ -168,6 +167,7 @@ function fit(objects) {
   for (const o of objects || [S.root]) if (o) box.expandByObject(o);
   if (box.isEmpty()) return;
   const size = box.getSize(new THREE.Vector3()).length(), center = box.getCenter(new THREE.Vector3());
+  S.size = size;
   controls.target.copy(center);
   camera.position.copy(center).add(new THREE.Vector3(0.7, 0.55, 0.9).multiplyScalar(size * 0.9));
   camera.near = size / 500; camera.far = size * 20; camera.updateProjectionMatrix();
@@ -302,19 +302,29 @@ function nudge(key, big, depth) {
   camera.position.add(move); controls.target.add(move);
 }
 
-// Shift + wheel: fast zoom towards the cursor. Handled here because macOS turns Shift+wheel into a sideways scroll
-// (deltaX), which OrbitControls ignores. Camera and orbit point move together, so it never gets stuck at the centre.
-view.addEventListener("wheel", (e) => {   // on the parent, capture phase: runs before OrbitControls
-  if (!e.shiftKey) return;
-  e.preventDefault(); e.stopImmediatePropagation();
+// Wheel zoom (handled here instead of OrbitControls): the camera moves along the ray under the cursor, so the point
+// under the cursor stays put. The step is a share of the distance to the orbit point, but never below 1 % of the
+// model's size, and the orbit point is pushed ahead when the camera gets close to it – so zoom never stalls.
+// Shift = fast. Trackpads send many small deltas, so the step follows the delta. macOS turns Shift+wheel into deltaX.
+controls.enableZoom = false;
+view.addEventListener("wheel", (e) => {
+  e.preventDefault();
   const delta = e.deltaY || e.deltaX;
-  if (!delta) return;
+  if (!delta || !S.root) return;
   const r = renderer.domElement.getBoundingClientRect();
   ptr.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
   ray.setFromCamera(ptr, camera);
-  const step = camera.position.distanceTo(controls.target) * 0.25 * (delta < 0 ? 1 : -1);
+  const dist = camera.position.distanceTo(controls.target);
+  const size = S.size || dist;
+  const amount = Math.min(Math.abs(delta) / (e.deltaMode === 1 ? 3 : 100), 1.5) * (e.ctrlKey ? 2 : 1);
+  const step = Math.max(dist * (e.shiftKey ? 0.35 : 0.15), size * 0.01) * amount * (delta < 0 ? 1 : -1);
   const move = ray.ray.direction.clone().multiplyScalar(step);
-  camera.position.add(move); controls.target.add(move);
+  camera.position.add(move);
+  const minDist = size * 0.03;
+  if (camera.position.distanceTo(controls.target) < minDist ||
+      new THREE.Vector3().subVectors(controls.target, camera.position).dot(camera.getWorldDirection(new THREE.Vector3())) < minDist) {
+    controls.target.copy(camera.position).add(camera.getWorldDirection(new THREE.Vector3()).multiplyScalar(minDist * 3));
+  }
   scheduleSave();
 }, { capture: true, passive: false });
 
