@@ -44,13 +44,13 @@
   <header>
     <label>Model <select id="model"></select></label>
     <button id="fit" title="Zoom til hele modellen">Vis hele</button>
-    <button id="hide" title="Skjul de valgte elementer (H)">Skjul valgte</button>
-    <button id="showall" title="Vis alle skjulte elementer (Shift+H)">Vis alle</button>
+    <button id="hide" title="Skjul de valgte elementer (H eller Ctrl+H)">Skjul valgte</button>
+    <button id="showall" title="Vis alle skjulte elementer (Shift+H eller Ctrl+Shift+H)">Vis alle</button>
     <label title="Alt andet end det valgte og det ændrede bliver gennemsigtigt (G)"><input type="checkbox" id="ghost"> Fremhæv valg og ændringer</label>
     <span class="legend"><span style="background:var(--sel)"></span>valgt <span style="background:var(--chg);margin-left:8px"></span>ændret i forslaget</span>
     <span id="status">Forbinder …</span>
   </header>
-  <div id="view"><div id="hint">Klik: vælg (klik igen: fravælg) · Shift-klik: flere · Piletaster: flyt (Alt+↑↓: frem/tilbage, Shift: hurtigt) · Dobbeltklik: drej om punktet · Hjul: zoom i kameraets retning (Shift: hurtigt) · Esc: ryd · Ctrl/⌘+Z: fortryd (Shift: gentag) · H: skjul valgte · G: fremhæv · F: vis hele · træk: drej · højreklik-træk: flyt</div></div>
+  <div id="view"><div id="hint">Klik: vælg (klik igen: fravælg) · Shift-klik: flere · Piletaster: flyt (Alt+↑↓: frem/tilbage, Shift: hurtigt) · Dobbeltklik: drej om punktet · Hjul: zoom i kameraets retning (Shift: hurtigt) · Esc: ryd · Ctrl/⌘+Z: fortryd (Shift: gentag) · H / Ctrl+H: skjul valgte (Shift: vis alle) · G: fremhæv · F: vis hele · træk: drej · højreklik-træk: flyt</div></div>
   <aside>
     <h2>Valgt</h2>
     <div id="sel"><p class="muted">Klik på et element i modellen.</p></div>
@@ -266,6 +266,7 @@ renderer.domElement.addEventListener("click", (e) => {
   const hits = ray.intersectObjects(S.meshes.filter((m) => m.visible), false).filter((h) => h.object.userData.info);
   const hit = (ghost && hits.find((h) => solid(h.object.userData.info))) || hits[0];
   const tag = hit && hit.object.userData.info.tag;
+  const undoLen = undo.length;
   record(() => {
     if (e.shiftKey) { if (tag) S.selected.has(tag) ? S.selected.delete(tag) : S.selected.add(tag); }
     else {
@@ -275,10 +276,16 @@ renderer.domElement.addEventListener("click", (e) => {
       if (tag && !only) S.selected.add(tag);
     }
   });
+  S.lastClick = { time: performance.now(), changed: undo.length > undoLen };
 });
 
 // Double-click: orbit around the point under the cursor (with the view direction kept).
 renderer.domElement.addEventListener("dblclick", (e) => {
+  // A double-click only moves the orbit point: take back the selection change made by its first click.
+  if (S.lastClick && performance.now() - S.lastClick.time < 800 && S.lastClick.changed && undo.length) {
+    setView(undo.pop()); refreshView();
+  }
+  S.lastClick = null;
   const r = renderer.domElement.getBoundingClientRect();
   ptr.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
   ray.setFromCamera(ptr, camera);
@@ -358,6 +365,8 @@ window.addEventListener("keydown", (e) => {
   const mod = e.ctrlKey || e.metaKey;
   if (mod && e.key.toLowerCase() === "z") { e.preventDefault(); e.shiftKey ? step(redo, undo) : step(undo, redo); return; }
   if (mod && e.key.toLowerCase() === "y") { e.preventDefault(); step(redo, undo); return; }
+  // Ctrl+H hides the selection, Ctrl+Shift+H shows everything (not Cmd+H, which hides the app on macOS).
+  if (e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "h") { e.preventDefault(); e.shiftKey ? showAll() : hideSelected(); return; }
   if (mod || e.altKey && !e.key.startsWith("Arrow")) return;
   if (e.key === "Escape") record(() => S.selected.clear());
   if (e.key.toLowerCase() === "h") e.shiftKey ? showAll() : hideSelected();
