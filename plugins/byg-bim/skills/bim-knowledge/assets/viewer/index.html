@@ -50,13 +50,13 @@
     <span class="legend"><span style="background:var(--sel)"></span>valgt <span style="background:var(--chg);margin-left:8px"></span>ændret i forslaget</span>
     <span id="status">Forbinder …</span>
   </header>
-  <div id="view"><div id="hint">Klik: vælg (klik igen: fravælg) · Shift-klik: flere · Piletaster: flyt (Alt+↑↓: frem/tilbage, Shift: hurtigt) · Dobbeltklik: drej om punktet · Hjul: zoom i kameraets retning (Shift: hurtigt) · Esc: ryd · Ctrl/⌘+Z: fortryd (Shift: gentag) · H / Ctrl+H: skjul valgte (Shift: vis alle) · G: fremhæv · F: vis hele · træk: drej · højreklik-træk: flyt</div></div>
+  <div id="view"><div id="hint">Klik: vælg (klik igen: fravælg) · Shift-klik: flere · Piletaster: flyt (Alt+↑↓: frem/tilbage, Shift: hurtigt) · Dobbeltklik: drej om punktet · Hjul: zoom i kameraets retning (Shift: hurtigt) · Esc: ryd · Ctrl/⌘+Z: fortryd (Shift: gentag) · Ctrl/⌘+C: kopiér til chatten · H / Ctrl+H: skjul valgte (Shift: vis alle) · G: fremhæv · F: vis hele · træk: drej · højreklik-træk: flyt</div></div>
   <aside>
     <h2>Valgt</h2>
     <div id="sel"><p class="muted">Klik på et element i modellen.</p></div>
     <h2>Til chatten</h2>
     <textarea id="ref" readonly placeholder="Vælg et element …"></textarea>
-    <div class="row"><button id="copy">Kopiér</button><button id="clear">Ryd valg</button></div>
+    <div class="row"><button id="copy" title="Kopiér til chatten (Ctrl/⌘+C)">Kopiér</button><button id="clear">Ryd valg</button></div>
     <p class="muted">Valget gemmes også i <code>bim/selection.json</code>. Skriv fx „gør den valgte væg 150 mm tyk“ i en chat – Claude læser valget med <code>bim.py selection</code>.</p>
     <h2>Etager</h2>
     <div id="storeys"></div>
@@ -379,6 +379,15 @@ $("showall").onclick = showAll;
 $("fit").onclick = () => fit();
 $("ghost").onchange = () => { $("ghost").checked = !$("ghost").checked; record(() => { $("ghost").checked = !$("ghost").checked; }); };
 $("clear").onclick = () => record(() => S.selected.clear());
+// Ctrl/Cmd+C (or Edit > Copy) copies the reference for the chat, unless text on the page is selected.
+document.addEventListener("copy", (e) => {
+  const text = $("ref").value;
+  if (!text || String(window.getSelection() || "").trim() || document.activeElement === $("ref")) return;
+  e.preventDefault();
+  e.clipboardData.setData("text/plain", text);
+  $("copy").textContent = "Kopieret ✓";
+  setTimeout(() => { $("copy").textContent = "Kopiér"; }, 1200);
+});
 $("copy").onclick = async () => {
   try { await navigator.clipboard.writeText($("ref").value); $("copy").textContent = "Kopieret ✓"; }
   catch { $("ref").select(); document.execCommand("copy"); $("copy").textContent = "Kopieret ✓"; }
