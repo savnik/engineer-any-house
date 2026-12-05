@@ -18,7 +18,8 @@ COMMON_FIELDS = {"id", "navn", "etage", "status", "kilde", "ref", "usikkerhed", 
            "klassifikation", "beskrivelse"}
 FIELDS = {
     "vaegge": {"type", "punkter", "lukket", "justering", "hoejde", "bund", "til_tag", "vend_lag"},
-    "aabninger": {"vaeg", "type", "afstand", "brystning", "bredde", "hoejde", "slaar_mod", "haengsel", "placering"},
+    "aabninger": {"vaeg", "type", "afstand", "brystning", "bredde", "hoejde", "slaar_mod", "haengsel", "placering",
+                  "glas"},
     "daek": {"type", "omrids", "top", "huller", "art", "tykkelse"},
     "tage": {"form", "omrids", "rygning", "haeldning", "tagfod", "udhaeng", "udhaeng_gavl", "tykkelse", "type", "spaer",
              "hoej_side"},
@@ -35,7 +36,11 @@ FIELDS = {
                  "materiale", "hoejde", "bund"},
 }
 TYPE_FIELDS = {"klasse", "navn", "lag", "ude", "baerende", "u", "bredde", "hoejde", "felter", "betjening",
-              "egenskaber", "klassifikation", "beskrivelse", "ramme", "predefined", "brand"}
+              "egenskaber", "klassifikation", "beskrivelse", "ramme", "predefined", "brand", "glas"}
+WINDOW_ONLY_FIELDS = ("felter", "ramme")  # accepted on window types only – a door type gets its pane from `glas`
+DOOR_CASING = 60.0           # width of the door casing drawn by build.py (mm)
+DOOR_LEAF_GAP = 3.0          # gap between casing and leaf (mm)
+DOOR_GLASS_MIN_FRAME = 20.0  # least leaf width left around a glass pane (mm)
 STATUS = {"eksisterende": "EXISTING", "ny": "NEW", "nedrives": "DEMOLISH", "midlertidig": "TEMPORARY"}
 SOURCES = {"D": "D – dokument/tegning", "M": "M – målt på stedet", "F": "F – foto", "B": "B – oplyst af bygherre",
           "K": "K – godkendt fagnotat", "A": "A – antagelse/skøn"}
@@ -154,6 +159,51 @@ def _num(x, path, errors, positive=False):
     return float(x)
 
 
+def door_glass(g, W, H, path, errors):
+    """Glass pane in a door, `glas: {bredde, hoejde, underkant}` (mm) → (x0, z0, bredde, hoejde) in the door's
+    own frame (x from the door's side, z from its bottom edge), or None when there is no pane (`glas: false`).
+    The pane is centred in the width; without `underkant` it is centred in the height. It must leave at least
+    DOOR_GLASS_MIN_FRAME of the leaf on every side."""
+    if g is None or g is False:
+        return None
+    if not isinstance(g, dict):
+        errors.append(f"{path}: skal være {{bredde, hoejde, underkant}} i mm (eller false for ingen rude), fik {g!r}")
+        return None
+    n0 = len(errors)
+    for k in sorted(set(g) - {"bredde", "hoejde", "underkant"}):
+        errors.append(f"{path}: ukendt felt '{k}' (tilladt: bredde, hoejde, underkant)")
+    size = []
+    for k in ("bredde", "hoejde"):
+        if k not in g:
+            errors.append(f"{path}.{k} mangler")
+        else:
+            size.append(_num(g[k], f"{path}.{k}", errors, positive=True))
+    z0 = None
+    if g.get("underkant") is not None:
+        z0 = _num(g["underkant"], f"{path}.underkant", errors)
+    if len(errors) > n0:
+        return None
+    gb, gh = size
+    side = DOOR_CASING + DOOR_LEAF_GAP + DOOR_GLASS_MIN_FRAME
+    if gb > W - 2 * side + 1e-6:
+        errors.append(f"{path}.bredde {gb:.0f}: ruden skal ligge inden for dørbladet – højst {W - 2 * side:.0f} i en dør på "
+                      f"{W:.0f} (karm {DOOR_CASING:.0f} + fuge {DOOR_LEAF_GAP:.0f} + mindst {DOOR_GLASS_MIN_FRAME:.0f} ramme "
+                      f"i hver side)")
+    if z0 is None:
+        z0 = (H - gh) / 2
+        if z0 < side - 1e-6:
+            errors.append(f"{path}.hoejde {gh:.0f}: ruden skal ligge inden for dørbladet – højst {H - 2 * side:.0f} i en "
+                          f"dør på {H:.0f}, når den centreres lodret (angiv underkant for en højere rude)")
+    else:
+        if z0 < DOOR_GLASS_MIN_FRAME - 1e-6:
+            errors.append(f"{path}.underkant {z0:.0f}: mindst {DOOR_GLASS_MIN_FRAME:.0f} ramme under ruden")
+        if z0 + gh > H - side + 1e-6:
+            errors.append(f"{path}: rudens overkant {z0 + gh:.0f} (underkant + hoejde) skal ligge inden for dørbladet – "
+                          f"højst {H - side:.0f} i en dør på {H:.0f} (karm {DOOR_CASING:.0f} + fuge {DOOR_LEAF_GAP:.0f} + "
+                          f"mindst {DOOR_GLASS_MIN_FRAME:.0f} ramme foroven)")
+    return None if len(errors) > n0 else (float((W - gb) / 2), float(z0), float(gb), float(gh))
+
+
 def _point(p, n, path, errors):
     if not isinstance(p, (list, tuple)) or len(p) != n:
         errors.append(f"{path}: forventede et punkt med {n} koordinater, fik {p!r}")
@@ -204,6 +254,15 @@ def normalize(d: dict) -> dict:
                     errors.append(f"typer.{tid}.{k} mangler")
                 else:
                     t[k] = _num(t[k], f"typer.{tid}.{k}", errors, positive=True)
+        if t.get("klasse") == "doer":
+            for k in WINDOW_ONLY_FIELDS:
+                if k in t:
+                    errors.append(f"typer.{tid}.{k}: bruges ikke på dørtyper (kun på vinduer) – fjern feltet; et glasfelt "
+                                  f"i en dør angives med glas: {{bredde, hoejde, underkant}}")
+            if "glas" in t and all(isinstance(t.get(k), float) and t[k] > 0 for k in ("bredde", "hoejde")):
+                door_glass(t["glas"], t["bredde"], t["hoejde"], f"typer.{tid}.glas", errors)
+        elif "glas" in t:
+            errors.append(f"typer.{tid}.glas: kun for dørtyper (klasse: doer) – vinduer har altid glas")
 
     storeys = d.get("etager") or []
     if not storeys:
@@ -448,6 +507,16 @@ def _check_element(s, el, path, d, errors):
         kind = t.get("klasse") if t else "hul"
         el["_klasse"] = kind
         el["brystning"] = _num(el.get("brystning", 0 if kind == "doer" else None), f"{path}.brystning", errors)
+        if kind != "doer":
+            if "glas" in el:
+                errors.append(f"{path}.glas: kun for døre (type med klasse: doer)")
+        elif "glas" in el:  # overrides the type's pane entirely; false = no pane in this door
+            el["_glas"] = door_glass(el["glas"], el["bredde"], el["hoejde"], f"{path}.glas", errors)
+        elif t.get("glas"):
+            # the type's pane in this door's own size; already reported on the type when the sizes are the type's
+            own = [] if (el["bredde"], el["hoejde"]) == (t.get("bredde"), t.get("hoejde")) else errors
+            el["_glas"] = door_glass(t["glas"], el["bredde"], el["hoejde"],
+                                     f"{path}: glas fra typen {el['type']} med dørens egne mål", own)
         if el.get("slaar_mod", "venstre") not in ("venstre", "hoejre", "inde", "ude"):
             errors.append(f"{path}.slaar_mod skal være venstre|hoejre|inde|ude")
         if el.get("haengsel", "start") not in ("start", "slut"):

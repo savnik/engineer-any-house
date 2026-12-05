@@ -35,8 +35,11 @@ typer:
   TAG:       {klasse: tag, lag: [[tagsten, 50], [lægter, 50], [spær, 150]]}
   V1:        {klasse: vindue, bredde: 1180, hoejde: 1300, felter: 2, ramme: 100}
   D1:        {klasse: doer, bredde: 825, hoejde: 2040, betjening: enkelt}   # enkelt | dobbelt | skyde
+  D-GLAS:    {klasse: doer, bredde: 1000, hoejde: 2070, glas: {bredde: 727, hoejde: 1818, underkant: 166}}
 ```
 - **Lagrækkefølge:** ydervægge udefra og ind (gælder i lukkede løkker og ved `yderside`/`inderside`). Åbne vægge med venstre/højre-justering: fra højre mod venstre set i tegneretningen, og `vend_lag: true` vender. Dæk listes ovenfra og ned, tage udefra (tagbelægning) og ind.
+- **Vinduer:** `felter` (antal fag, 1–3) og `ramme` (karmdybde i mm, standard 100). De to felter gælder kun vinduer og er en SPEC-FEJL på en dørtype.
+- **Døre med glasfelt:** `glas: {bredde, hoejde, underkant}` (mm) giver dørbladet et hul med en gennemsigtig rude i (samme glasstil som vinduer), så man kan se gennem døren i IFC-viseren, og facade og 3D viser ruden. `bredde` og `hoejde` er rudens synlige mål. Ruden centreres altid i dørens bredde. `underkant` er afstanden fra dørens underkant til rudens underkant; uden `underkant` centreres ruden i dørens højde. Ruden skal ligge inden for dørbladet: mindst 83 mm fra dørens sider og overkant (karm 60 + fuge 3 + 20 ramme) og mindst 20 mm over dørens underkant, ellers SPEC-FEJL. Døren er stadig én IfcDoor med samme mål, slag og placering, og `Pset_DoorCommon.GlazingAreaFraction` sættes til rudens andel af dørens areal. Uden `glas` er dørbladet massivt. Modellér ikke ruden som et løst element (IfcPlate) oven på døren. Der er ét glasfelt pr. dør, også ved `betjening: dobbelt`.
 - Tykkelsen er summen af lagene. Øvrige felter: `ude` (IsExternal), `baerende` (LoadBearing), `u` (ThermalTransmittance), `brand` (FireRating), `predefined`, `egenskaber`, `klassifikation`.
 
 ## etager
@@ -69,6 +72,7 @@ etager:
 - `afstand` måles fra vægsegmentets **startpunkt** til åbningens nærmeste kant, langs segmentet. Ved yderside-løkker er det ydersidens hjørne.
 - `brystning` er underkanten over etagegulvet (døre: 0). `bredde`/`hoejde` overstyrer typen og er påkrævet for `hul`.
 - Døre: `slaar_mod` er den side, bladet slår mod: `inde`/`ude` (ydervægsløkker) eller `venstre`/`hoejre` (set i væggens tegneretning). `haengsel: start|slut` angiver, hvilken ende af åbningen hængslet sidder i.
+- Døre: `glas: {bredde, hoejde, underkant}` på den enkelte dør erstatter typens glasfelt helt (se typer), og `glas: false` giver netop den dør et massivt blad. Overstyrer døren `bredde`/`hoejde`, placeres typens rude i dørens egne mål og skal også passe dér.
 - Vinduer: `placering: ude|midt|inde` i vægtykkelsen (standard ude i ydervægge).
 
 ## daek

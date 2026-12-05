@@ -77,10 +77,17 @@ Or from a local clone: `claude plugin marketplace add ./engineer-any-house`. Res
 | `/byg:ask <trade> <question>` | Quick question to one specialist, with a reviewed answer |
 | `/byg:lessons [case]` | Harvest lessons from a finished case into the knowledge bank |
 | `/byg:new-trade <trade-id>` | Add a new trade with its own reviewer |
+| `/byg:doctor [byg-cases]` | Read-only readiness check: Python, plugin versions, hooks, review state, BIM and FEM environments, case folder |
 
 You can also run the project lead as the main agent: `claude --agent byg:project-manager`. You write in Danish, and the agents answer in Danish.
 
-Cases are stored in `byg-cases/<YYYY-MM-DD>-<name>/` in your working directory. Keep sessions short and continue a case in a new session with `/byg:status <case-id>`, since the case folder remembers the rest.
+Cases are stored in `byg-cases/<YYYY-MM-DD>-<name>/` in your working directory. Keep sessions short and continue a case in a new session with `/byg:status <case-id>`, since the case folder remembers the rest. The hook reminds you from about 200k tokens, and from 300k it stops starting new deliverables in that session until you write `Continue here`.
+
+## Disclaimer: who may do the work
+
+The plugins do not know your professional background or which country you live in. They therefore **never assess whether you may do the work yourself, or who may do it** (authorisation, licensing, do-it-yourself limits), and they describe solutions and their execution in full without reservations about it. It is your own responsibility to check which rules apply to you and your project, and to make sure that work requiring authorisation, a licence or certification where you live is done by someone who holds it. Only if you ask directly whether you may do something yourself, or who may do it, will the agents answer, based on Danish rules.
+
+The agents still give safety warnings and point out permits, notifications and documentation that the project itself requires (for example a building permit, structural documentation or a survey for hazardous substances). Their advice does not replace a professional who sees the house, and it is not a signed project or legally binding documentation.
 
 ## Data and privacy
 

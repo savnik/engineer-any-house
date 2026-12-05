@@ -11,7 +11,7 @@
 - [ ] Varmeanlæg: varmetab, fremløbstemperatur, indregulering; varmepumpens støj og placering
 - [ ] Ændres varmekilde eller kedelsikkerhed: fejltilstandstabel (drift, dump, strømsvigt, fastlåst ventil, lækage), uafhængige barrierer, funktionstjek af sikkerhedskæden (tryk og flow til afløbssikring, intet luftgab), ekspansion efter DS/EN 12828
 - [ ] Fyringsanlæg/kedelskift: forbrændingsluft, undertryk, aftrækkets T- og G-klasse, lysningsareal (normgrundlag, "Fyringsanlæg og aftræk"); jordvarme: anmeldelse/tilladelse og afstande (normgrundlag, "Jordvarme")
-- [ ] Autorisation, tilladelser og forsyningernes bestemmelser afklaret
+- [ ] Tilladelser og forsyningernes bestemmelser afklaret
 - [ ] Grænseflader aftalt med el, tømrer, murer/flisemurer og ventilation
 
 ## Afleveringstjek – projekteringsnotat (før aflevering og efter hver retur)
@@ -22,6 +22,11 @@
 - [ ] Brugsvandsarbejde: DS 439 (tæthedsprøvning, gennemskylning, afpropning af blindledninger) og KLS
 - [ ] Hold points er tests, der kan udføres, og er delt i "før opstart" og "før anlægget efterlades uovervåget"
 - [ ] Budgetsummer og henvisninger efterregnet
+- [ ] Rørføring i en BIM-model: frigange for hver ny eller flyttet komponent og hvert rørstykke tjekket mod ALLE elementer i modellen inden for 300 mm (inkl. isolering og drypzone over el), ikke kun en håndplukket naboliste. Efter hver rettelse, der flytter noget, gentages tjekket for de flyttede dele
+- [ ] Rørføring i en BIM-model – kravliste: opgavens krav er gjort målbare, før der designes (fx margenmål i mm for nye par og mindste afstand i plan fra samling til el), og konklusionen siger for hvert krav, om det er opfyldt, delvist opfyldt eller ikke opfyldt
+- [ ] Rørføring i en BIM-model – benliste: hvert rørben mellem to fittings eller komponenter har sin egen række med c/c, fittingtype og fittingmål i begge ender og resultat mod fabrikatets mindste c/c. Mellem to faste punkter (T–T, T–hjørne) regnes kædebudgettet: summen af komponenter, overgange, indstik og mindste rørstykker skal kunne være der
+- [ ] Rørføring i en BIM-model – samlingsliste: hver fittingende er en samling med sin egen række. Afstanden i plan til al lavere el regnes fra muffezonen, ikke fra rørets akse
+- [ ] Efter hver rettelse, der flytter noget: ALLE kravfamilier (frigang, dryp over el, fittinggeometri og kædebudget, betjening) regnes om for alle ben og samlinger, der rører et flyttet punkt – ikke kun den kravfamilie, fundet handlede om. Kontrolresponsen nævner, hvilke rækker der er regnet om
 
 ## Hold point – før vægge og gulve lukkes
 - [ ] Tæthedsprøvning af vandinstallationen udført og dokumenteret efter DS 439 (dec. 2024) og producent; tomrør kontrolleret

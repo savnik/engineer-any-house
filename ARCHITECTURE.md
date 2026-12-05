@@ -38,10 +38,10 @@ byg-<fag> ───────────────────► byg-revie
 | Hændelse | Regel |
 |---|---|
 | PreToolUse (Write/Edit) | **Skriveret:** en fagagent må i `byg-cases/` kun skrive sine egne filer (`trade-registry.json` `skriv_alle`, `skriv`, `skriv_ny`); et forslag skal hedde efter en igangværende leverance (ellers ville det aldrig blive flettet), og stier normaliseres (`..`). Godkendte leverancer (sti fra kontrolkaldet) beskyttes: afvises for subagenter, advarsel i hovedtråden |
-| PreToolUse (Agent/Task) | Kræver `DELIVERABLE:`; fagkald → "afventer_kontrol"; ny fagversion før dom, forkert kontrolagent, forsøg ud over `maks_forsoeg`, `REVIEW-LEVEL: full` uden `model: opus` og ændring af godkendt leverance afvises; projektkontrol kræver `PHASE:`, og i fase 3+ `DESIGN-BASIS:` med godkendte fagleverancer |
+| PreToolUse (Agent/Task) | Kræver `DELIVERABLE:`; fagkald → "afventer_kontrol"; ny fagversion før dom, forkert kontrolagent, forsøg ud over `maks_forsoeg`, `REVIEW-LEVEL: full` uden `model: opus` og ændring af godkendt leverance afvises; projektkontrol kræver `PHASE:`, og i fase 3+ `DESIGN-BASIS:` med godkendte fagleverancer. **Kontekststop:** over 300k tokens i hovedtråden afvises fagkald på et nyt leverance-ID, indtil brugeren skriver `Continue here` |
 | SubagentStop (fagagenter) | `fagkald_igang` → `afventer_kontrol` ved aflevering (leverance-ID fra agentens prompt). Genforsøg af afbrudt fagkald tæller ikke |
 | SubagentStop (kontrolagenter) | Validerer dommen (inkl. `nyt_grundlag` på nye blokerende fund i forsøg 2 og senere); ugyldig dom sendes retur én gang; opdaterer status (godkendt / afvist / stoppet); gemmer dommen i `<sagsmappe>/quality/` |
-| UserPromptSubmit | Brugerens egen `Approve G2 <case-id>` registrerer den manuelle løsningsgodkendelse, bundet til de godkendte fagleverancer. Fase 3 (projektkontrol og fagkald med FASE ≥ 3) kræver den. **Kontekstbudget:** i en session med byg-leverancer får brugeren og projektlederen én påmindelse, når hovedtrådens kontekst passerer 200k tokens, og derefter for hver 100k: afslut opgaven, og fortsæt i en ny session med `/byg:status <sag-id>` |
+| UserPromptSubmit | Brugerens egen `Approve G2 <case-id>` registrerer den manuelle løsningsgodkendelse, bundet til de godkendte fagleverancer. Fase 3 (projektkontrol og fagkald med FASE ≥ 3) kræver den. **Kontekstbudget:** i en session med byg-leverancer får brugeren og projektlederen én påmindelse, når hovedtrådens kontekst passerer 200k tokens, og derefter for hver 100k: afslut opgaven, og fortsæt i en ny session med `/byg:status <sag-id>`. Brugerens egen `Continue here` ophæver kontekststoppet (se PreToolUse) indtil næste 100k-trin |
 | Stop (hovedtråd) | Blokerer én gang, hvis sessionens leverancer afventer kontrol, er afvist eller mangler RCA |
 
 Agentnavne matches på basisnavnet, så både `byg-plumbing:plumber` (marketplace) og `byg:plumber` (samlet pakke) virker; fag→kontrol-mapping ligger i `hooks/trade-registry.json`.
@@ -66,10 +66,32 @@ Måling af 437 transskripter: subagenter 59 %, hovedtråd 35 %, workflows 6 % (m
 | Workflows startet på "Fortsæt" | PreToolUse-hook på `Workflow`: afvises i byg-cases, medmindre brugerens seneste besked nævner "workflow" |
 | Opus på alt | Kontrol (`let`) og `bim-comparer` på Sonnet, produktopslag og `bim-lookup` på Haiku; `fuld` kontrol kræver `model: opus` i kaldet |
 | Lange kontrolloop | 2 forsøg pr. runde; derefter eskalering til brugeren; ny runde (med RCA) kun efter brugerens `Ny runde <id>`; højst 2 runder |
-| Lange fagkald og genlæsning | `maxTurns` (fag 150, kontrol 60, sammenligner 50) og "Tokenbudget" i de fælles protokoller: hver fil én gang, ingen scannede PDF'er, resuméer frem for rå resultater, ét Write, arbejdsfil til genforsøg |
+| Lange fagkald og genlæsning | `maxTurns` (fag 150, `bim-modeller` 100, kontrol 60, sammenligner 50) og "Tokenbudget" i de fælles protokoller: hver fil én gang, ingen scannede PDF'er, resuméer frem for rå resultater, ét Write, arbejdsfil til genforsøg |
 | Mange leverancer pr. sag | Projektlederen viser status og spørger efter 3 fagleverancer; `let` er standardniveau, `fuld` for statik kun ved dimensionering eller ændring af en bærende del |
 
-`scripts/usage.py` måler effekten: vægtet forbrug pr. del, hovedtrådens kontekst, retur-andel, gentagne opslag og statuskald.
+`scripts/usage.py` måler effekten: pris pr. del (listepris pr. model, se "Pris pr. model"), hovedtrådens kontekst, retur-andel, kald og topkontekst pr. agenttype, genlæsninger af filer, gentagne opslag og statuskald.
+
+### Håndhævelse frem for påmindelse (måling 2026-12-03)
+Anledning: Spotifys `portal-ai-plugins` (pluginet `shunt`) og deres erfaring med, at regler i prosa er vejledende og kan ignoreres, mens en hook holder. Måling af rigtige sager siden 2026-10-25 (27 sessioner, 247M vægtet):
+
+| Fund | Design |
+|---|---|
+| Genlæsning er ikke længere et problem: 185 af 3.109 fillæsninger (6 %) var hele genlæsninger af en fil, kørslen ikke selv havde ændret | **Ingen læse-hook.** En hook som `shunt`s (afvis store læsninger, send dem til en billigere model) ville spare meget lidt, og et resumé fra en billigere model hører ikke hjemme mellem fagagenten og normtekster, sagsfiler og domme. `usage.py` viser nu genlæsningerne, så det kan følges |
+| Hovedtråden: 511 af 1.892 kald lå over 200k (maks. 467k) trods påmindelsen; andelen af forbruget er dog faldet fra 35 % til 22 % | **Kontekststop:** fra 300k (`CONTEXT_STOP`) afviser PreToolUse fagkald på et **nyt** leverance-ID. Genforsøg, retur, rettelse, ny runde og kontrolkald er tilladt, så en igangværende opgave altid kan afsluttes. Brugerens egen `Continue here` (UserPromptSubmit) åbner for nye leverancer, indtil konteksten passerer næste 100k-trin. Uden transskript (konteksten kan ikke måles) afvises intet |
+| `bim-modeller`: 28 % af forbruget på 32 kørsler; median 78 kald og 268k topkontekst, maks. 123 kald og 465k. Konteksten vokser jævnt med antallet af kald (mange mellemstore værktøjsoutput), ikke af enkelte store læsninger | `maxTurns` 150 → 100. Loftet rammer kun de dyreste kørsler (3 af 32, alle over 350k); resten af arbejdet fortsætter fra arbejdsfilen med `RETRY` i en frisk kontekst. Skønnet effekt er lille (ca. 3 % af modellørens forbrug). Et lavere loft (80 ville afbryde 13 af 32 kørsler for skønnet 7 %) er ikke valgt uden en måling af, hvad afbrydelserne koster i kvalitet |
+| `usage.py` talte kontrolagenterne som fagagenter efter omdøbningen fra `-kontrol` til `-review` (0 kontrolkørsler i rapporten) | Klassifikationen følger agentnavnet (`part_of`), testet i `tests/test_usage.py`. Rigtig fordeling i perioden: fag 64 %, kontrol 13 %, hovedtråd 22 % |
+
+### Pris pr. model (måling 2026-12-05)
+Anledning: en vurdering af, om en ny session med `/byg:status` betaler sig frem for auto compact. Tallene ovenfor er vægtet med faste faktorer (cachelæsning 0,1 ×, cache-skrivning 1,25 ×, output 5 ×) uden forskel på modeller. Det passer ikke længere: cachelæsning koster 0,05 × på Opus og Sonnet 5.5 og 0,025 × på Fable 5.1 og 5.2, Claude Code skriver cache med 1 times levetid (2 ×), og en Fable-tråd koster dobbelt så meget pr. token som en Opus-tråd og fire gange så meget som en Sonnet-kontrol. `usage.py` regner derfor med listepris pr. model (`PRICES`). Samme periode (siden 2026-10-25) med de nye priser:
+
+| Fund | Betydning |
+|---|---|
+| Andelene skifter: hovedtråd 21 → 32 %, fag 64 → 58 %, kontrol 13 → 8 % | Hovedtråden (Opus 5.5 og Fable 5.2) er dyrere end målt, kontrollen (Sonnet) billigere. Tidligere vægtede tal sammenlignes ikke med nye |
+| I hovedtråden er cache-skrivning 64 % af prisen og læsning 21 % | Prisen følger, hvor meget der skrives, ikke kun kontekstens størrelse |
+| 43 kald genoptog en tråd efter mere end en times pause og skrev hele konteksten igen (median 189k): ca. en tredjedel af hovedtrådens pris | Den dyreste vane er at fortsætte en lang tråd efter en pause, ikke at lade den vokse. En ny session skriver ca. 35–55k |
+| Ny session og compact lander begge på ca. 85k (fast grundkontekst). Compact koster mere (resumékald og ny skrivning) og ca. 25 s. Med `autoCompactWindow` 150.000 kom compact for hvert 16. kald | Med de rigtige priser er forskellen på et stop ved 200k og 300k lille (Opus ca. 8 %, Fable ca. 0 %). Kontekststoppet ved 300k bevares; en lavere grænse skal begrundes med målt kvalitet, ikke pris |
+
+`/byg:doctor` (`plugins/byg/skills/doctor/scripts/doctor.py`, kun standardbiblioteket, kun læsning) samler det, der ellers fejler stille: en hook, der ikke kan indlæses, en ødelagt kontroltilstand (hooken ville starte forfra), et værktøjsmiljø, der ikke følger låsen, og en installeret kopi, der afviger fra marketplacet (ældre version, eller samme version med andet indhold). Konklusionen er aldrig "klar", når en krævet kontrol er blokeret eller ikke kunne udføres.
 
 ## BIM og tegningsimport (2026-10-11)
 **Valg af arkitektur (research 2026-10-10):** fri IfcOpenShell-kodegenerering har høj fejlrate (BIM-Edit 2026: 3,4 % fuldt løste redigeringsopgaver; API-misbrug er den største fejlkilde), og MCP-værktøjskataloger koster mange tokens (MCP4IFC ca. 40k). Derfor er BIM-faget bygget som **spec → deterministisk generator → automatisk kontrol → tegninger**. Agenten skriver en kort YAML-spec. `bim.py` (IfcOpenShell 0.9) bygger IFC4 efter buildingSMART-reglerne (rumlig struktur, IfcSpace aggregeret, typer med lag, enumereret Status, Qto_ med BaseQuantities, georeference med Scale 0,001, stabile GlobalId'er) og kontrollerer modellen (skema/EXPRESS, udvalgte normative regler, geometri, snitbaseret kollisionstjek, arealer mod BBR, IDS). Plan, snit, facade og 3D tegnes fra selve IFC-filen. Fremmede filer redigeres med `ifcedit`/scripts efter `editing.md`.
@@ -128,7 +150,7 @@ Alle scripts er Python. npm blev fravalgt: de tunge afhængigheder (IfcOpenShell
 
 | Komponent | Design |
 |---|---|
-| Autorisationsgrænse | Faskine på egen grund må bygherren selv lave (med tilladelse); tilslutning til kloak, afkobling af tagvand og omfangsdræn til kloak henvises til kloakmester (fag uden agent). Kontrollen afviser instruktion i kloakarbejde (kritisk) |
+| Snitflade til kloak | Faskine på egen grund er anlægsgartnerens; tilslutning til kloak, afkobling af tagvand og omfangsdræn til kloak beskrives som snitflade til kloakarbejde (fag uden agent). Hvem der må udføre arbejdet, vurderes ikke (se "Hvem der udfører") |
 | Hold points | `HP-ANL-1` LER og myndighed før gravning, `HP-ANL-2` udgravning og bund før bærelag, `HP-ANL-3` komprimering og fald før belægning, `HP-ANL-4` faskine og dræn før tildækning |
 | `landscape-review` | Tjekker fald væk fra huset og fri sokkel, nedsivningens tilladelse og afstande, BR18 § 179 for hævede terrasser og henvisning til statiker ved støttemure |
 
@@ -216,6 +238,23 @@ Kontrollen fangede ingen af de 7 forkerte svar, og alle 6 afvisninger ramte rigt
 - Kildedisciplin: fagagenten skriver kun "efterprøvet", når den selv har slået op i opgaven; kontrollen bedømmer selve reglen, ikke påstanden om efterprøvning (F-014). Målt på F-012's 13 fejlramte opgaver: falske afvisninger 6 → 2,5 pr. kørsel og ingen skadede svar (før 2); kontrollen fanger stadig ingen forkerte svar på eksamen.
 
  Eksamen viser, at fagagenten består 87–100 % af udviklingsopgaverne. Over Googles tærskel på ca. 45 % skal kontrollen bevise sin værdi: lav præcision betyder returer for intet. Kontrol-armen afgør pr. fag, om `let` kontrol skal beholdes, gøres til stikprøve eller kun bruges ved sikkerhedsfunktioner. Ændringer i kontrolniveau besluttes først ud fra målingen (forsøgsloggen) og returandelen i rigtige sager (`usage.py`).
+
+## Hvem der udfører (2026-11-21)
+**Krav:** pluginet kender hverken brugerens faglige baggrund eller land, så det kan ikke afgøre, om brugeren selv må udføre et arbejde.
+
+**Valg:** agenterne tager ikke stilling til autorisation, certificering eller gør-det-selv-grænser og tilføjer ingen forbehold om det (fælles protokol, afsnit 2). Kun ved et direkte spørgsmål om, hvem der må udføre arbejdet, svarer de ud fra dansk regelgrundlag med én linje om, at reglerne afhænger af land og baggrund. Kontrollen rejser aldrig fund for manglende autorisationsforbehold, men et uopfordret forbehold er et mindre fund (kontrolprotokollen, afsnit 2, punkt 1). Den generelle ansvarsfraskrivelse står i `README.md` og `README.da.md`. Sikkerhedsadvarsler og projektets egne krav (byggetilladelse, statisk dokumentation, screening) er uændrede. Videnbasernes fakta om autorisation (fx Sikkerhedsstyrelsens gør-det-selv-liste) bliver stående til brug ved direkte spørgsmål.
+
+## Brugerens svar og lukninger (2026-11-21)
+**Problem:** pluginet spurgte om det samme igen og igen, også efter "spørg ikke igen". Fuld RCA: `docs/rca-2026-11-21-repeated-questions.md`.
+
+**Grundårsag:** brugerens svar havde intet sted at bo, som alle kilder til "åbne punkter" respekterer. Svar stod kun i beslutningsloggen (fritekst, kun de sidste 15 linjer læses ved genoptagelse), mens godkendte fagnotater, hold points og mindre fund aldrig ændres. Hver ny session, hvert compact og hvert overblik afledte derfor de samme punkter igen. Det blev forstærket af tre ting: anbefalinger blev logget som betingelser for brugerens valg, branch-beslutninger blev ikke delt med hovedsagen, og kontrollen krævede primærkilde for brugerens gengivelse af et myndighedssvar.
+
+| Komponent | Design |
+|---|---|
+| `closed-by-user.md` | Register i hovedsagen (branches bruger hovedsagens) med brugerens ord ordret, hvad rækken lukker (HP, fund, risici, spørgsmål) og hvad den betyder. Skrives straks af projektlederen. Gælder frem for ældre fagnotater, hold points, risici og domme, også godkendte, uden revision |
+| Hook (`review_gate.py`) | Efter compact genindlæses registret før `status.md`. PreCompact bevarer lukninger og skelner dem fra åbne spørgsmål |
+| Filtrering | `/byg:status` læser registret først. Projektlederen filtrerer alle spørgsmål og åbne punkter (domme, fagrapporter, hjælpeagenter) mod det, før de når brugeren eller `status.md` |
+| Fag og kontrol | Stien står i fagforespørgslen og kontrolkaldet. Kilde B er grundlag, krav om dokumentation er aldrig et fund, valget kontrolleres, som brugeren traf det, og genåbning er et mindre fund |
 
 ## Videnmodel
 Fagviden (gælder alle huse) og sagsviden (gælder ét hus) holdes adskilt. Hver oplysning står ét sted med kilde og dato.
