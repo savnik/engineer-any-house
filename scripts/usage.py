@@ -6,7 +6,7 @@ Usage:  python3 scripts/usage.py [project dir] [--since YYYY-MM-DD] [--until YYY
         --until is exclusive: before/after a release is compared with --until <date> and --since <date>.
 
 Shows:
-- weighted usage per part (main thread, trade agents, review agents, others)
+- cost at list price (USD) per part (main thread, trade agents, review agents, others)
 - the main thread's context per call (median and max)
 - share of trade and review tokens in attempts 2–3 (retry)
 - usage per agent type (runs, weighted total and per run, API calls per run and peak context per run)
@@ -17,7 +17,10 @@ Shows:
 - page fetches repeated within a run and across runs, and status calls in the main thread
 - answer length: final answer (the main thread's answer to the user, the subagents' report) and text between tool calls
 
-Weighting relative to plain input tokens: cache read 0.1 ×, cache write 1.25 × and output 5 ×.
+Cost is the API list price per model (PRICES, platform.claude.com/docs/en/about-claude/pricing, 2026-12-05): cache
+writes cost 1.25 × input with the 5-minute TTL and 2 × with the 1-hour TTL (Claude Code writes with 1 hour), and cache
+reads are model-specific (0.05 × on Opus/Sonnet 5.5, 0.025 × on Fable 5.1/5.2, else 0.1 ×). A model not in PRICES is
+priced as Opus 5.5 and counted in the report. On a subscription it is a relative measure, not an invoice.
 The script only reads local files and writes nothing. Output may contain case IDs; do not put it in the repo.
 """
 import collections
@@ -28,7 +31,20 @@ import re
 import statistics
 import sys
 
-WEIGHTS = {"input_tokens": 1.0, "cache_read_input_tokens": 0.1, "cache_creation_input_tokens": 1.25, "output_tokens": 5.0}
+USAGE_KEYS = ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens", "cache_1h")
+# model id without date suffix -> (input, cache read, output) in USD per million tokens; cache writes follow from input
+PRICES = {
+    "claude-fable-5-2": (8, 0.20, 40), "claude-mythos-5-2": (8, 0.20, 40),
+    "claude-fable-5-1": (10, 0.25, 50), "claude-mythos-5-1": (10, 0.25, 50),
+    "claude-fable-5": (10, 1.0, 50), "claude-mythos-5": (10, 1.0, 50),
+    "claude-opus-5-5": (4, 0.20, 20), "claude-opus-5": (5, 0.50, 25), "claude-opus-4-8": (5, 0.50, 25),
+    "claude-opus-4-7": (5, 0.50, 25), "claude-opus-4-6": (5, 0.50, 25),
+    "claude-sonnet-5-5": (2, 0.10, 10), "claude-sonnet-5": (2, 0.20, 10), "claude-sonnet-4-6": (3, 0.30, 15),
+    "claude-haiku-5-5": (0.10, 0.01, 0.50), "claude-haiku-4-5": (1, 0.10, 5),
+}
+HAIKU_55_LONG = (0.50, 0.05, 2.50)   # Haiku 5.5 with a prompt over 100k tokens (the whole request)
+FALLBACK_MODEL = "claude-opus-5-5"
+UNKNOWN_MODELS = collections.Counter()   # model -> API calls priced with the fallback
 CONTEXT_KEYS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
 ATTEMPT_RE = re.compile(r"Fors(?:ø|o)g:\s*(\d)")
 DELIVERABLE_RE = re.compile(r"DELIVERABLE:\s*(\S+)")
@@ -43,6 +59,7 @@ def read_transcript(path: pathlib.Path) -> dict:
     text_len = {}                     # message id -> [chars, has tool call]; streaming splits a message over several lines
     tool_names = collections.defaultdict(list)   # message id -> tool names; parallel Edits in one message are one call
     final_answers, last_id = [], None  # last message id without tool calls before a user message or the end
+    models = {}                        # message id -> model
     for line in path.open(encoding="utf-8"):
         try:
             o = json.loads(line)
@@ -71,18 +88,40 @@ def read_transcript(path: pathlib.Path) -> dict:
                 t[0] += len(c.get("text", ""))
         last_id = None if t[1] else msg.get("id")
         u = per_message.setdefault(msg.get("id"), collections.Counter())
-        for k in WEIGHTS:
-            u[k] = max(u[k], int((msg.get("usage") or {}).get(k) or 0))
+        usage = msg.get("usage") or {}
+        for k in USAGE_KEYS[:4]:
+            u[k] = max(u[k], int(usage.get(k) or 0))
+        u["cache_1h"] = max(u["cache_1h"], int((usage.get("cache_creation") or {}).get("ephemeral_1h_input_tokens") or 0))
+        models[msg.get("id")] = msg.get("model") or models.get(msg.get("id"), "")
     if last_id and text_len[last_id][0]:
         final_answers.append(text_len[last_id][0])
     between = sum(n for n, _ in text_len.values()) - sum(final_answers)   # all other text: interim answers along the way
+    for mid, u in per_message.items():
+        u["usd"] = price(u, models.get(mid, ""))
     return {"calls": list(per_message.values()), "first_prompt": first_prompt, "tools": tools, "start": start or "",
             "final_answers": final_answers, "between_text": between,
             "edit_rounds": sum(1 for n in tool_names.values() if all(x in ("Edit", "MultiEdit") for x in n))}
 
 
-def weighted(calls) -> float:
-    return sum(u[k] * v for u in calls for k, v in WEIGHTS.items())
+def price(u, model: str) -> float:
+    """List price in USD of one API call. Cache writes without a TTL split count as 5 minutes (the API default)."""
+    base = re.sub(r"-\d{8}$", "", re.sub(r"\[.*\]$", "", model))
+    if base not in PRICES:
+        if not any(u[k] for k in USAGE_KEYS):
+            return 0.0                  # e.g. <synthetic> messages
+        UNKNOWN_MODELS[model or "(ingen)"] += 1
+        base = FALLBACK_MODEL
+    inp, read, out = PRICES[base]
+    if base == "claude-haiku-5-5" and sum(u[k] for k in CONTEXT_KEYS) > 100_000:
+        inp, read, out = HAIKU_55_LONG
+    write_1h = min(u["cache_1h"], u["cache_creation_input_tokens"])
+    write_5m = u["cache_creation_input_tokens"] - write_1h
+    return (u["input_tokens"] * inp + write_5m * 1.25 * inp + write_1h * 2 * inp
+            + u["cache_read_input_tokens"] * read + u["output_tokens"] * out) / 1e6
+
+
+def cost(calls) -> float:
+    return sum(u["usd"] for u in calls)
 
 
 def reads(r) -> tuple:
@@ -169,21 +208,24 @@ def main() -> int:
             fetches.update(set(urls))
             if part in ("fagagenter", "kontrolagenter"):
                 m = ATTEMPT_RE.search(r["first_prompt"])
-                retries[part][1 if m and int(m.group(1)) > 1 else 0] += weighted(r["calls"])
+                retries[part][1 if m and int(m.group(1)) > 1 else 0] += cost(r["calls"])
                 deliverable = DELIVERABLE_RE.search(r["first_prompt"])
                 if deliverable:
-                    deliverables[deliverable.group(1)] += weighted(r["calls"])
+                    deliverables[deliverable.group(1)] += cost(r["calls"])
 
-    total = sum(weighted(r["calls"]) for runs in parts.values() for r in runs)
+    total = sum(cost(r["calls"]) for runs in parts.values() for r in runs)
     if not total:
         print("Ingen sessioner i perioden.")
         return 0
     print(f"Mappe: {folder}" + (f" · siden {since}" if since else "") + (f" · før {until}" if until else ""))
-    print(f"Sessioner: {len(parts['hovedtråd'])} · vægtet forbrug i alt: {total / 1e6:.1f}M\n")
-    print(f"{'Del':16} {'kørsler':>7} {'vægtet':>9} {'andel':>6}")
+    print(f"Sessioner: {len(parts['hovedtråd'])} · listepris i alt: ${total:,.0f}")
+    if UNKNOWN_MODELS:
+        print("Ukendte modeller (prissat som " + FALLBACK_MODEL + "): "
+              + ", ".join(f"{m} ({n} kald)" for m, n in UNKNOWN_MODELS.most_common()))
+    print(f"\n{'Del':16} {'kørsler':>7} {'pris':>9} {'andel':>6}")
     for part in ("hovedtråd", "fagagenter", "kontrolagenter", "øvrige"):
-        v = sum(weighted(r["calls"]) for r in parts[part])
-        print(f"{part:16} {len(parts[part]):7} {v / 1e6:8.1f}M {100 * v / total:5.0f} %")
+        v = sum(cost(r["calls"]) for r in parts[part])
+        print(f"{part:16} {len(parts[part]):7} {v:8,.0f}$ {100 * v / total:5.0f} %")
     if main_context:
         print(f"\nHovedtråd: median-kontekst {statistics.median(main_context) / 1e3:.0f}k · maks. "
               f"{max(main_context) / 1e3:.0f}k · kald over 200k: {sum(n > 200_000 for n in main_context)} af "
@@ -201,12 +243,12 @@ def main() -> int:
     for part in ("fagagenter", "kontrolagenter", "øvrige"):
         for r in parts[part]:
             types[r["type"]].append(r)
-    print(f"\n{'Agenttype':22} {'kørsler':>7} {'vægtet':>8} {'andel':>6} {'pr. kørsel':>10} {'kald med./maks.':>16} "
+    print(f"\n{'Agenttype':22} {'kørsler':>7} {'pris':>8} {'andel':>6} {'pr. kørsel':>10} {'kald med./maks.':>16} "
           f"{'topkontekst med./maks.':>23}")
-    for agent_type, rs in sorted(types.items(), key=lambda x: -sum(weighted(r["calls"]) for r in x[1])):
-        v = sum(weighted(r["calls"]) for r in rs)
+    for agent_type, rs in sorted(types.items(), key=lambda x: -sum(cost(r["calls"]) for r in x[1])):
+        v = sum(cost(r["calls"]) for r in rs)
         calls, peaks = [len(r["calls"]) for r in rs], [peak_context(r) / 1e3 for r in rs]
-        print(f"{agent_type:22} {len(rs):7} {v / 1e6:7.1f}M {100 * v / total:5.0f} % {v / len(rs) / 1e6:9.2f}M "
+        print(f"{agent_type:22} {len(rs):7} {v:7,.0f}$ {100 * v / total:5.0f} % {v / len(rs):9.2f}$ "
               f"{statistics.median(calls):9.0f} / {max(calls):4} {statistics.median(peaks):14.0f}k / {max(peaks):4.0f}k")
 
     print(f"\nLæsninger pr. kørsel (median / p90 / kørsler over loftet; loft: {IMAGE_CAP} billeder, "
@@ -232,8 +274,8 @@ def main() -> int:
             between = sum(r["between_text"] for r in parts[part]) / len(parts[part])
             print(f"{part:16} {len(answers):8} {statistics.median(answers):7.0f} {answers[int(0.9 * (len(answers) - 1))]:7} {between:19.0f}")
     if deliverables:
-        print(f"Leverancer: {len(deliverables)} · median vægtet forbrug pr. leverance: "
-              f"{statistics.median(deliverables.values()) / 1e6:.2f}M")
+        print(f"Leverancer: {len(deliverables)} · median pris pr. leverance: "
+              f"${statistics.median(deliverables.values()):.2f}")
     return 0
 
 

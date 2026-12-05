@@ -69,7 +69,7 @@ Måling af 437 transskripter: subagenter 59 %, hovedtråd 35 %, workflows 6 % (m
 | Lange fagkald og genlæsning | `maxTurns` (fag 150, `bim-modeller` 100, kontrol 60, sammenligner 50) og "Tokenbudget" i de fælles protokoller: hver fil én gang, ingen scannede PDF'er, resuméer frem for rå resultater, ét Write, arbejdsfil til genforsøg |
 | Mange leverancer pr. sag | Projektlederen viser status og spørger efter 3 fagleverancer; `let` er standardniveau, `fuld` for statik kun ved dimensionering eller ændring af en bærende del |
 
-`scripts/usage.py` måler effekten: vægtet forbrug pr. del, hovedtrådens kontekst, retur-andel, kald og topkontekst pr. agenttype, genlæsninger af filer, gentagne opslag og statuskald.
+`scripts/usage.py` måler effekten: pris pr. del (listepris pr. model, se "Pris pr. model"), hovedtrådens kontekst, retur-andel, kald og topkontekst pr. agenttype, genlæsninger af filer, gentagne opslag og statuskald.
 
 ### Håndhævelse frem for påmindelse (måling 2026-12-03)
 Anledning: Spotifys `portal-ai-plugins` (pluginet `shunt`) og deres erfaring med, at regler i prosa er vejledende og kan ignoreres, mens en hook holder. Måling af rigtige sager siden 2026-10-25 (27 sessioner, 247M vægtet):
@@ -80,6 +80,16 @@ Anledning: Spotifys `portal-ai-plugins` (pluginet `shunt`) og deres erfaring med
 | Hovedtråden: 511 af 1.892 kald lå over 200k (maks. 467k) trods påmindelsen; andelen af forbruget er dog faldet fra 35 % til 22 % | **Kontekststop:** fra 300k (`CONTEXT_STOP`) afviser PreToolUse fagkald på et **nyt** leverance-ID. Genforsøg, retur, rettelse, ny runde og kontrolkald er tilladt, så en igangværende opgave altid kan afsluttes. Brugerens egen `Continue here` (UserPromptSubmit) åbner for nye leverancer, indtil konteksten passerer næste 100k-trin. Uden transskript (konteksten kan ikke måles) afvises intet |
 | `bim-modeller`: 28 % af forbruget på 32 kørsler; median 78 kald og 268k topkontekst, maks. 123 kald og 465k. Konteksten vokser jævnt med antallet af kald (mange mellemstore værktøjsoutput), ikke af enkelte store læsninger | `maxTurns` 150 → 100. Loftet rammer kun de dyreste kørsler (3 af 32, alle over 350k); resten af arbejdet fortsætter fra arbejdsfilen med `RETRY` i en frisk kontekst. Skønnet effekt er lille (ca. 3 % af modellørens forbrug). Et lavere loft (80 ville afbryde 13 af 32 kørsler for skønnet 7 %) er ikke valgt uden en måling af, hvad afbrydelserne koster i kvalitet |
 | `usage.py` talte kontrolagenterne som fagagenter efter omdøbningen fra `-kontrol` til `-review` (0 kontrolkørsler i rapporten) | Klassifikationen følger agentnavnet (`part_of`), testet i `tests/test_usage.py`. Rigtig fordeling i perioden: fag 64 %, kontrol 13 %, hovedtråd 22 % |
+
+### Pris pr. model (måling 2026-12-05)
+Anledning: en vurdering af, om en ny session med `/byg:status` betaler sig frem for auto compact. Tallene ovenfor er vægtet med faste faktorer (cachelæsning 0,1 ×, cache-skrivning 1,25 ×, output 5 ×) uden forskel på modeller. Det passer ikke længere: cachelæsning koster 0,05 × på Opus og Sonnet 5.5 og 0,025 × på Fable 5.1 og 5.2, Claude Code skriver cache med 1 times levetid (2 ×), og en Fable-tråd koster dobbelt så meget pr. token som en Opus-tråd og fire gange så meget som en Sonnet-kontrol. `usage.py` regner derfor med listepris pr. model (`PRICES`). Samme periode (siden 2026-10-25) med de nye priser:
+
+| Fund | Betydning |
+|---|---|
+| Andelene skifter: hovedtråd 21 → 32 %, fag 64 → 58 %, kontrol 13 → 8 % | Hovedtråden (Opus 5.5 og Fable 5.2) er dyrere end målt, kontrollen (Sonnet) billigere. Tidligere vægtede tal sammenlignes ikke med nye |
+| I hovedtråden er cache-skrivning 64 % af prisen og læsning 21 % | Prisen følger, hvor meget der skrives, ikke kun kontekstens størrelse |
+| 43 kald genoptog en tråd efter mere end en times pause og skrev hele konteksten igen (median 189k): ca. en tredjedel af hovedtrådens pris | Den dyreste vane er at fortsætte en lang tråd efter en pause, ikke at lade den vokse. En ny session skriver ca. 35–55k |
+| Ny session og compact lander begge på ca. 85k (fast grundkontekst). Compact koster mere (resumékald og ny skrivning) og ca. 25 s. Med `autoCompactWindow` 150.000 kom compact for hvert 16. kald | Med de rigtige priser er forskellen på et stop ved 200k og 300k lille (Opus ca. 8 %, Fable ca. 0 %). Kontekststoppet ved 300k bevares; en lavere grænse skal begrundes med målt kvalitet, ikke pris |
 
 `/byg:doctor` (`plugins/byg/skills/doctor/scripts/doctor.py`, kun standardbiblioteket, kun læsning) samler det, der ellers fejler stille: en hook, der ikke kan indlæses, en ødelagt kontroltilstand (hooken ville starte forfra), et værktøjsmiljø, der ikke følger låsen, og en installeret kopi, der afviger fra marketplacet (ældre version, eller samme version med andet indhold). Konklusionen er aldrig "klar", når en krævet kontrol er blokeret eller ikke kunne udføres.
 
