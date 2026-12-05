@@ -18,7 +18,6 @@
   #review.on { background:#1d1d1b; color:#fff; border-color:#1d1d1b; }
   #approve { font-size:15px; font-weight:700; padding:8px 22px; color:#fff; background:#15803d; border:1px solid #116b33; border-radius:8px; }
   #approve:hover { background:#116b33; }
-  #approve.confirm { background:#b45309; border-color:#92400e; }
   #approve:disabled, #review:disabled { opacity:.4; cursor:not-allowed; }
   #diffwrap > summary { cursor:pointer; list-style:none; }
   #diffwrap > summary::-webkit-details-marker { display:none; }
@@ -204,6 +203,7 @@ async function enterReview() {
   $("diffwrap").open = keepOpen;   // folded when Review starts; stays as it was on a live update
   renderDiff();
   applyStyles();
+  approveLabel();
 }
 
 function exitReview(quiet) {
@@ -212,6 +212,7 @@ function exitReview(quiet) {
   $("review").classList.remove("on");
   $("diffwrap").hidden = true;
   if (!quiet) applyStyles();
+  approveLabel();
 }
 
 function renderDiff() {
@@ -261,22 +262,26 @@ function showMsg(text, ok) {
 function updateButtons() {
   const proposal = S.model && S.model !== "hovedmodel";
   $("review").disabled = !proposal; $("approve").disabled = !proposal;
-  $("approve").title = proposal ? `Godkend ${S.model} og flet det ind i hovedmodellen` : "Vælg et forslag i Model-listen";
   if (!proposal && S.review) exitReview();
+  approveLabel();
 }
 
-let confirmTimer = null;
+// The flow is Review, then Approve: with Review open for this proposal one click merges; otherwise the first click
+// opens Review, and the label tells that the next click merges.
+const reviewing = () => !!(S.review && S.review.model === S.model);
+function approveLabel() {
+  const btn = $("approve");
+  if (btn.dataset.busy) return;
+  btn.textContent = reviewing() ? `Approve – flet ${S.model} ind` : "Approve";
+  btn.title = !S.model || S.model === "hovedmodel" ? "Vælg et forslag i Model-listen"
+    : reviewing() ? `Flet ${S.model} ind i hovedmodellen` : `Åbn Review af ${S.model}; næste klik fletter det ind`;
+}
+
 async function approve() {
   const btn = $("approve"), name = S.model;
-  if (!name || name === "hovedmodel") return;
-  if (!btn.classList.contains("confirm")) {          // first click: ask in the page (no browser dialog)
-    btn.classList.add("confirm"); btn.textContent = `Flet ${name} ind? Klik igen`;
-    clearTimeout(confirmTimer);
-    confirmTimer = setTimeout(() => { btn.classList.remove("confirm"); btn.textContent = "Approve"; }, 4000);
-    return;
-  }
-  clearTimeout(confirmTimer);
-  btn.classList.remove("confirm"); btn.disabled = true; btn.textContent = "Fletter …";
+  if (!name || name === "hovedmodel" || btn.dataset.busy) return;
+  if (!reviewing()) { await enterReview(); return; }   // first see the changes, then approve
+  btn.dataset.busy = "1"; btn.disabled = true; btn.textContent = "Fletter …";
   try {
     const r = await fetch("/api/approve", { method: "POST", headers: { "Content-Type": "application/json" },
                                             body: JSON.stringify({ model: name }) }).then((x) => x.json());
@@ -291,7 +296,7 @@ async function approve() {
       : still ? `Godkendelsen blev afbrudt, og ${name} er IKKE flettet ind. Prøv igen.`
       : `Forbindelsen blev afbrudt, men ${name} er flettet ind i hovedmodellen.`, !now || still ? false : true);
   }
-  btn.textContent = "Approve"; updateButtons();
+  delete btn.dataset.busy; updateButtons();
 }
 
 // ------------------------------------------------------------ loading

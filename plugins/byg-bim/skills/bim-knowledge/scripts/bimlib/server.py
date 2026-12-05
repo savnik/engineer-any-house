@@ -18,6 +18,7 @@ import threading
 import time
 import traceback
 import urllib.parse
+import urllib.request
 import uuid
 
 import ifcopenshell.guid
@@ -376,6 +377,33 @@ def _handler(viewer: Viewer):
     return Handler
 
 
+PORTS_TRIED = 20
+
+
+def _case_on(port: int):
+    """The case hash a viewer on this port serves, or None when nothing (or something else) answers there."""
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/models", timeout=2) as r:
+            return json.load(r).get("sag")
+    except Exception:
+        return None
+
+
+def _bind(bim_dir: pathlib.Path, port: int, viewer_factory):
+    """(server, None) on the first free port from `port`, or (None, url) when this case is already shown on one."""
+    case = hashlib.sha256(str(bim_dir).encode()).hexdigest()[:12]
+    viewer = None
+    for p in range(port, port + PORTS_TRIED):
+        if _case_on(p) == case:
+            return None, f"http://127.0.0.1:{p}/"
+        viewer = viewer or viewer_factory()
+        try:
+            return http.server.ThreadingHTTPServer(("127.0.0.1", p), _handler(viewer)), None
+        except OSError:
+            continue   # taken by another case's viewer or another program
+    raise OSError(f"ingen ledig port i {port}–{port + PORTS_TRIED - 1}")
+
+
 def serve(bim_dir: pathlib.Path, port: int = 8765, open_browser: bool = True) -> int:
     bim_dir = pathlib.Path(bim_dir).resolve()
     if bim_dir.is_file():
@@ -385,8 +413,25 @@ def serve(bim_dir: pathlib.Path, port: int = 8765, open_browser: bool = True) ->
         return 1
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(line_buffering=True)   # the build log shows at once, also when redirected
-    viewer = Viewer(bim_dir)
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", port), _handler(viewer))
+    restarted = os.environ.get("BYG_BIM_SERVE_RESTART")
+    if restarted:
+        port = int(os.environ.get("BYG_BIM_SERVE_PORT") or port)   # keep the port the open pages use
+    holder = {}
+    def make_viewer():
+        holder["viewer"] = Viewer(bim_dir)
+        return holder["viewer"]
+    try:
+        server, running = _bind(bim_dir, port, make_viewer)
+    except OSError as e:
+        print(f"Visningen kunne ikke starte: {e}. Angiv en anden med --port.")
+        return 1
+    if running:
+        print(f"VISNING kører allerede {running}  ({bim_dir})")
+        if open_browser:
+            import webbrowser
+            webbrowser.open(running)
+        return 0
+    viewer = holder["viewer"]
     server.daemon_threads = True
     stop = threading.Event()
     def restart():
@@ -395,6 +440,7 @@ def serve(bim_dir: pathlib.Path, port: int = 8765, open_browser: bool = True) ->
         print("[serve] koden er ændret – genstarter")
         server.server_close()
         os.environ["BYG_BIM_SERVE_RESTART"] = "1"   # the browser is open already
+        os.environ["BYG_BIM_SERVE_PORT"] = str(server.server_address[1])
         os.execv(sys.executable, [sys.executable, *sys.argv])
 
     threading.Thread(target=viewer.watch, args=(stop, restart), daemon=True).start()
@@ -402,7 +448,7 @@ def serve(bim_dir: pathlib.Path, port: int = 8765, open_browser: bool = True) ->
     print(f"VISNING {url}  ({bim_dir})")
     print("  Klik vælger et element (shift-klik: flere); valget står i selection.json – se det med 'bim.py selection'.")
     print("  Stop med Ctrl+C.")
-    if open_browser and not os.environ.get("BYG_BIM_SERVE_RESTART"):
+    if open_browser and not restarted:
         import webbrowser
         threading.Timer(0.5, webbrowser.open, (url,)).start()
     try:

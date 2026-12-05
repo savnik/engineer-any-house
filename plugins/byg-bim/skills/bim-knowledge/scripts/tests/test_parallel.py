@@ -306,3 +306,22 @@ def test_post_errors_are_answered_not_dropped(viewer, monkeypatch):
 
 def test_code_version_follows_the_server_code(viewer):
     assert viewer.code_version() == viewer.code_version() and len(viewer.code_version()) == 16
+
+
+def test_serve_reuses_a_running_viewer_and_skips_taken_ports(viewer):
+    from bimlib import server as server_mod
+    running = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _handler(viewer))
+    threading.Thread(target=running.serve_forever, daemon=True).start()
+    port = running.server_address[1]
+    try:
+        made = []
+        srv, url = server_mod._bind(viewer.dir, port, lambda: made.append(1) or viewer)
+        assert srv is None and url == f"http://127.0.0.1:{port}/" and not made   # same case: reused, nothing built
+        other = viewer.dir.parent / "other" / "bim"
+        srv, url = server_mod._bind(other, port, lambda: viewer)
+        try:
+            assert url is None and srv.server_address[1] > port                    # another case: next free port
+        finally:
+            srv.server_close()
+    finally:
+        running.shutdown(); running.server_close()
