@@ -118,6 +118,7 @@ function infoOf(obj) {
 }
 
 function applyStyles() {
+  scheduleSave();
   const ghost = ghostOn();
   for (const m of S.meshes) {
     const info = m.userData.info, base = m.userData.base;
@@ -323,29 +324,35 @@ $("copy").onclick = async () => {
 };
 $("model").onchange = (e) => loadModel(e.target.value);
 
-// ------------------------------------------------------------ hot reload
-// Model changes are loaded in place. When the viewer page itself changes, it reloads and gets the view back from
-// sessionStorage: camera, model, hidden elements and storeys, selection and highlight.
-const VIEW_KEY = "bim-visning";
+// ------------------------------------------------------------ saved view and hot reload
+// The view (camera, model, hidden elements and storeys, selection, highlight) is saved in localStorage per case, so it
+// survives a refresh, a hot reload and a new tab. It is saved shortly after every change and when the page closes.
+// Model changes are loaded in place; when the viewer page itself changes, the page reloads and restores the view.
+let viewKey = null, saveTimer = null;
 function saveView() {
-  sessionStorage.setItem(VIEW_KEY, JSON.stringify({ model: S.model, cam: camera.position.toArray(), target: controls.target.toArray(),
+  if (!viewKey) return;
+  localStorage.setItem(viewKey, JSON.stringify({ model: S.model, cam: camera.position.toArray(), target: controls.target.toArray(),
     hidden: [...S.hidden], storeys: [...S.hiddenStoreys], selected: [...S.selected], ghost: $("ghost").checked }));
 }
-function restoreView() {
-  let v; try { v = JSON.parse(sessionStorage.getItem(VIEW_KEY) || "null"); } catch { v = null; }
+function scheduleSave() { clearTimeout(saveTimer); saveTimer = setTimeout(saveView, 300); }
+function restoreView(caseId) {
+  viewKey = `bim-visning:${caseId || "standard"}`;
+  let v; try { v = JSON.parse(localStorage.getItem(viewKey) || "null"); } catch { v = null; }
   if (!v) return;
   S.hidden = new Set(v.hidden || []); S.hiddenStoreys = new Set(v.storeys || []); S.selected = new Set(v.selected || []);
   $("ghost").checked = !!v.ghost;
   if (v.cam && v.target) { camera.position.fromArray(v.cam); controls.target.fromArray(v.target); S.fitted = true; }
   S.wanted = v.model;
 }
-restoreView();
+controls.addEventListener("change", scheduleSave);
 window.addEventListener("beforeunload", saveView);
+document.addEventListener("visibilitychange", () => { if (document.hidden) saveView(); });
 let pageVersion = null;
 
 // ------------------------------------------------------------ live updates
 function onSummary(data) {
   if (pageVersion && data.side && data.side !== pageVersion) { saveView(); location.reload(); return; }
+  if (!viewKey) restoreView(data.sag);
   pageVersion = pageVersion || data.side;
   S.models = data.modeller || [];
   renderModels(S.models);

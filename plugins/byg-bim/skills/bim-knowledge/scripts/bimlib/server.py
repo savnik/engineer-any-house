@@ -163,7 +163,7 @@ class Viewer:
                            "fejl": st.get("fejl", [])[:20], "bygget": st.get("bygget"), "aendret": st.get("aendret", []),
                            "glb": f"/glb/{urllib.parse.quote(name)}?v={st.get('glb_version', 0)}" if st.get("glb") else None,
                            "etager": st.get("etager", {})})
-        return {"version": self.version, "side": self.page_version, "modeller": models, "valg": self.selection()}
+        return {"version": self.version, "side": self.page_version, "sag": hashlib.sha256(str(self.dir).encode()).hexdigest()[:12], "modeller": models, "valg": self.selection()}
 
     # ---------------------------------------------------------------- selection
     def selection_path(self) -> pathlib.Path:
