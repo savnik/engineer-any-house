@@ -50,7 +50,7 @@
     <span class="legend"><span style="background:var(--sel)"></span>valgt <span style="background:var(--chg);margin-left:8px"></span>ændret i forslaget</span>
     <span id="status">Forbinder …</span>
   </header>
-  <div id="view"><div id="hint">Klik: vælg · Shift-klik: flere · Dobbeltklik: drej om punktet · Hjul: zoom mod markøren · Esc: ryd · H: skjul valgte · G: fremhæv · F: vis hele · træk: drej · højreklik-træk: flyt</div></div>
+  <div id="view"><div id="hint">Klik: vælg (klik igen: fravælg) · Shift-klik: flere · Piletaster: flyt (Shift: hurtigt, Alt+↑↓: frem/tilbage) · Dobbeltklik: drej om punktet · Hjul: zoom mod markøren · Esc: ryd · H: skjul valgte · G: fremhæv · F: vis hele · træk: drej · højreklik-træk: flyt</div></div>
   <aside>
     <h2>Valgt</h2>
     <div id="sel"><p class="muted">Klik på et element i modellen.</p></div>
@@ -90,7 +90,7 @@ controls.zoomToCursor = true;
 controls.screenSpacePanning = true;
 const loader = new GLTFLoader();
 
-const S = window.__bim = { models: [], model: null, glbUrl: null, root: null, map: {}, meshes: [], selected: new Set(),
+const S = window.__bim = { camera, controls, models: [], model: null, glbUrl: null, root: null, map: {}, meshes: [], selected: new Set(),
             hidden: new Set(), hiddenStoreys: new Set(), changed: new Set(), fitted: false, details: {} };
 
 function resize() {
@@ -255,7 +255,7 @@ function selectionChanged() { applyStyles(); renderSelection(); postSelection();
 
 const ray = new THREE.Raycaster(), ptr = new THREE.Vector2();
 let down = null;
-renderer.domElement.addEventListener("pointerdown", (e) => { down = [e.clientX, e.clientY]; });
+renderer.domElement.addEventListener("pointerdown", (e) => { down = [e.clientX, e.clientY]; document.activeElement?.blur(); });
 renderer.domElement.addEventListener("pointerup", (e) => {
   if (!down || e.button !== 0 || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4) return;
   const r = renderer.domElement.getBoundingClientRect();
@@ -266,7 +266,12 @@ renderer.domElement.addEventListener("pointerup", (e) => {
   const hit = (ghost && hits.find((h) => solid(h.object.userData.info))) || hits[0];
   const tag = hit && hit.object.userData.info.tag;
   if (e.shiftKey) { if (tag) S.selected.has(tag) ? S.selected.delete(tag) : S.selected.add(tag); }
-  else { S.selected.clear(); if (tag) S.selected.add(tag); }
+  else {
+    // A click on the (only) selected element deselects it; a click on empty space clears the selection.
+    const only = S.selected.size === 1 && S.selected.has(tag);
+    S.selected.clear();
+    if (tag && !only) S.selected.add(tag);
+  }
   selectionChanged();
 });
 
@@ -281,6 +286,21 @@ renderer.domElement.addEventListener("dblclick", (e) => {
   controls.target.copy(hit.point);
 });
 
+// Arrow keys: move the view sideways (left/right) and up/down on the screen; Shift = bigger steps;
+// Alt/Option + up/down = forwards/backwards. Camera and orbit point move together, so the angle stays.
+function nudge(key, big, depth) {
+  const dist = camera.position.distanceTo(controls.target);
+  const step = dist * (big ? 0.15 : 0.04);
+  const right = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0);
+  const up = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 1);
+  const fwd = new THREE.Vector3().subVectors(controls.target, camera.position).normalize();
+  const [dir, sign] = { ArrowLeft: [right, -1], ArrowRight: [right, 1], ArrowUp: [depth ? fwd : up, 1],
+                        ArrowDown: [depth ? fwd : up, -1] }[key] || [];
+  if (!dir) return;
+  const move = dir.clone().multiplyScalar(sign * step);
+  camera.position.add(move); controls.target.add(move);
+}
+
 function hideSelected() { for (const t of S.selected) S.hidden.add(t); S.selected.clear(); selectionChanged(); }
 function showAll() { S.hidden.clear(); S.hiddenStoreys.clear(); renderStoreys((S.models.find((m) => m.navn === S.model) || {}).etager || {}); applyStyles(); }
 window.addEventListener("keydown", (e) => {
@@ -289,6 +309,7 @@ window.addEventListener("keydown", (e) => {
   if (e.key.toLowerCase() === "h") e.shiftKey ? showAll() : hideSelected();
   if (e.key.toLowerCase() === "f") fit();
   if (e.key.toLowerCase() === "g") { $("ghost").checked = !$("ghost").checked; applyStyles(); }
+  if (e.key.startsWith("Arrow")) { e.preventDefault(); nudge(e.key, e.shiftKey, e.altKey); }
 });
 $("hide").onclick = hideSelected;
 $("showall").onclick = showAll;
