@@ -143,7 +143,7 @@ class Viewer:
                 raise RuntimeError("eksporten gav ingen geometri")
             sidecar = json.loads(ifc.with_suffix(".byg.json").read_text(encoding="utf-8"))
             index = spec_index(spec)
-            st.update(glb=glb, ifc=ifc, index=index, elementer=element_map(sidecar, index),
+            st.update(glb=glb, ifc=ifc, index=index, sidecar=sidecar, elementer=element_map(sidecar, index),
                       etager=sidecar.get("etager") or {}, aendret=touched, fejl=errors,
                       glb_version=st.get("glb_version", 0) + 1, status="byggefejl" if errors else "ok")
             print(f"[serve] {name}: bygget på {time.time() - t0:.1f} s" + (f", {len(errors)} byggefejl" if errors else ""))
@@ -176,6 +176,49 @@ class Viewer:
         except (OSError, ValueError):
             return None
 
+    # ---------------------------------------------------------------- review and approval
+    def diff(self, model: str) -> dict:
+        """The proposal against the main model, per IFC tag: new, removed, changed (spec element, quantities or status)
+        and demolished. Both are the viewer's own builds, so the diff is what the user sees."""
+        st, main = self.models.get(model), self.models.get(MAIN)
+        if model == MAIN or not st or not main or "elementer" not in st or "elementer" not in main:
+            raise ValueError("vælg et forslag, der er bygget")
+        p_tags = {v["tag"]: v for v in st["elementer"].values()}
+        m_tags = {v["tag"]: v for v in main["elementer"].values()}
+        p_side, m_side = st["sidecar"].get("elementer", {}), main["sidecar"].get("elementer", {})
+
+        def spec_of(state, e):
+            return state["index"].get(e.get("id") or "", (None, None))[1]
+
+        out = {"ny": [], "fjernet": [], "aendret": [], "nedrives": []}
+        for tag, e in p_tags.items():
+            if tag not in m_tags:
+                out["ny"].append(e)
+            elif e.get("status") == "nedrives" and m_tags[tag].get("status") != "nedrives":
+                out["nedrives"].append(e)
+            elif (spec_of(st, e) != spec_of(main, m_tags[tag]) or e.get("status") != m_tags[tag].get("status")
+                  or (p_side.get(tag) or {}).get("qto") != (m_side.get(tag) or {}).get("qto")):
+                out["aendret"].append(e)
+        out["fjernet"] = [e for tag, e in m_tags.items() if tag not in p_tags]
+        return {"model": model, **{k: sorted(v, key=lambda x: x["tag"]) for k, v in out.items()},
+                "uaendret": len(p_tags) - sum(len(v) for k, v in out.items() if k != "fjernet")}
+
+    def approve(self, model: str) -> dict:
+        """The user approves a proposal in the viewer: the fast path's gate (rebase, build, check) and merge."""
+        import contextlib
+        import io
+        from .quickedit import apply
+        st = self.models.get(model)
+        if model == MAIN or not st:
+            raise ValueError("vælg et forslag")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            code = apply(st["spec"], note="godkendt af brugeren i visningen")
+        text = buf.getvalue().strip()
+        print(f"[serve] godkend {model}: {'flettet' if code == 0 else 'afvist'}\n" + text)
+        self.refresh()
+        return {"ok": code == 0, "tekst": text}
+
     def element(self, model: str, tag: str) -> dict | None:
         st = self.models.get(model)
         if not st or "elementer" not in st:
@@ -187,8 +230,7 @@ class Viewer:
         if e["id"] and e["id"] in st["index"]:
             section, spec_el = st["index"][e["id"]]
             out.update(sektion=section, spec=_flow(spec_el))
-        sidecar = json.loads(st["ifc"].with_suffix(".byg.json").read_text(encoding="utf-8"))
-        out["maengder"] = (sidecar.get("elementer", {}).get(tag) or {}).get("qto") or {}
+        out["maengder"] = (st["sidecar"].get("elementer", {}).get(tag) or {}).get("qto") or {}
         return out
 
     def select(self, model: str, tags: list) -> dict:
@@ -216,6 +258,17 @@ class Viewer:
             except Exception:
                 traceback.print_exc()
             stop.wait(POLL)
+
+
+def _same_origin(headers) -> bool:
+    """POSTs change files (approve merges into the main model), so only the viewer's own page may send them: a page on
+    another site in the same browser could otherwise post to 127.0.0.1. Browsers always send Origin on a cross-site
+    POST; a missing Origin (curl, tests) is a local process and allowed."""
+    origin = headers.get("Origin")
+    if not origin:
+        return True
+    host = urllib.parse.urlparse(origin)
+    return host.hostname in ("127.0.0.1", "localhost") and str(host.port) == str(headers.get("Host", "").rsplit(":", 1)[-1])
 
 
 def _handler(viewer: Viewer):
@@ -248,6 +301,11 @@ def _handler(viewer: Viewer):
             if u.path == "/api/elements":
                 st = viewer.models.get((q.get("model") or [""])[0])
                 return self._json(st.get("elementer", {}) if st else {}, 200 if st else 404)
+            if u.path == "/api/diff":
+                try:
+                    return self._json(viewer.diff((q.get("model") or [""])[0]))
+                except ValueError as e:
+                    return self._json({"fejl": str(e)}, 400)
             if u.path == "/api/element":
                 e = viewer.element((q.get("model") or [""])[0], (q.get("tag") or [""])[0])
                 return self._json(e or {"fejl": "ukendt element"}, 200 if e else 404)
@@ -261,13 +319,18 @@ def _handler(viewer: Viewer):
             return self._json({"fejl": "ikke fundet"}, 404)
 
         def do_POST(self):
-            if urllib.parse.urlparse(self.path).path != "/api/selection":
+            path = urllib.parse.urlparse(self.path).path
+            if path not in ("/api/selection", "/api/approve"):
                 return self._json({"fejl": "ikke fundet"}, 404)
+            if not _same_origin(self.headers):
+                return self._json({"fejl": "kun fra visningen selv"}, 403)
             n = int(self.headers.get("Content-Length") or 0)
             if n > 1_000_000:
                 return self._json({"fejl": "for stor"}, 413)
             try:
                 body = json.loads(self.rfile.read(n) or b"{}")
+                if path == "/api/approve":
+                    return self._json(viewer.approve(str(body.get("model") or "")))
                 return self._json(viewer.select(str(body.get("model") or ""), [str(t) for t in body.get("tags") or []]))
             except (ValueError, TypeError) as e:
                 return self._json({"fejl": str(e)}, 400)

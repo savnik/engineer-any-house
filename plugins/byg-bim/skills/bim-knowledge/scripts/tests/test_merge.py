@@ -116,3 +116,10 @@ def test_proposal_in_branch_dir_merges_into_main_case(tmp_path):
     expected.pop("_sti"), after.pop("_sti")
     assert after == expected
     assert not f.exists() and (hb / "history" / "merge-log.md").exists()
+
+
+def test_deleting_the_last_element_of_a_section_leaves_an_empty_list(tmp_path):
+    h = _main(tmp_path)
+    f = _proposal(h, "slet", "slet: [K-S1]\n")
+    assert merge(f) == 0
+    assert yaml.safe_load(h.read_text(encoding="utf-8"))["soejler"] == []

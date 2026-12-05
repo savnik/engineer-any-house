@@ -14,7 +14,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from bimlib import merge as merge_mod  # noqa: E402
 from bimlib import quickedit  # noqa: E402
 from bimlib.merge import _locked, _sha, create, merge, rebase  # noqa: E402
-from bimlib.server import MAIN, Viewer, _handler, element_map, print_selection, spec_id, spec_index  # noqa: E402
+from bimlib.server import MAIN, Viewer, _handler, _same_origin, element_map, print_selection, spec_id, spec_index  # noqa: E402
 from bimlib.spec import load  # noqa: E402
 
 EXAMPLE = pathlib.Path(__file__).resolve().parents[2] / "assets" / "example" / "model.yaml"
@@ -218,3 +218,64 @@ def test_element_map_skips_entries_without_guid():
     m = element_map({"elementer": {"A.1": {"guid": "1uPrPGqWvIdgVr$z5MAvBs", "klasse": "IfcWall", "etage": "S"},
                                    "_intern": {}, "B": {"klasse": "IfcSpace"}}}, index)
     assert [v["tag"] for v in m.values()] == ["A.1"] and next(iter(m.values()))["id"] == "A"
+
+
+# ------------------------------------------------------------------ review and approve
+@pytest.fixture()
+def review_case(tmp_path):
+    h = _case(tmp_path)
+    _proposal(h, "r", "vaegge:\n  - {id: S-IV2, kilde: B}\n"
+                      "  - {id: S-IV9, etage: S, type: IV-let, punkter: [[1000, 7000], [4000, 7000]]}\n"
+                      "nedrives: [S-IV1]\nslet: [K-S1]\n")
+    v = Viewer(h.parent)
+    v.refresh()
+    return h, v
+
+
+def test_diff_classifies_new_changed_demolished_and_removed(review_case):
+    _, v = review_case
+    d = v.diff("r")
+    tags = {k: [e["tag"] for e in d[k]] for k in ("ny", "aendret", "nedrives", "fjernet")}
+    assert tags["ny"] == ["S-IV9"]
+    assert "S-IV2" in tags["aendret"]   # a spec change without new geometry still counts; S.02 changes as the new wall splits it
+    assert tags["nedrives"] == ["S-IV1"]
+    assert tags["fjernet"] == ["K-S1"]
+    assert d["uaendret"] > 100
+    with pytest.raises(ValueError):
+        v.diff(MAIN)
+
+
+def test_approve_merges_proposal_and_refreshes(review_case):
+    h, v = review_case
+    r = v.approve("r")
+    assert r["ok"], r["tekst"]
+    assert "r" not in v.models and not (h.parent / "proposals" / "r.yaml").exists()
+    assert "S-IV9" in {w["id"] for w in load(h)["vaegge"]}
+    assert "godkendt af brugeren i visningen" in (h.parent / "history" / "merge-log.md").read_text(encoding="utf-8")
+
+
+def test_approve_refuses_a_proposal_with_a_new_clash(review_case):
+    h, v = review_case
+    clash = _proposal(h, "clash", "vaegge:\n  - {id: S-IV2, punkter: [[5000, 3000], [5000, 6000]]}\n")
+    v.refresh()
+    d = v.diff("clash")
+    assert "S-IV2" in [e["tag"] for e in d["aendret"]]   # rooms whose area changes are listed too
+    r = v.approve("clash")
+    assert not r["ok"] and "kollision" in r["tekst"] and clash.exists()
+
+
+def test_approve_refuses_a_proposal_that_does_not_build(review_case):
+    h, v = review_case
+    bad = _proposal(h, "bad", "vaegge:\n  - {id: S-IV8, etage: S, type: FINDES-IKKE, punkter: [[0, 0], [1000, 0]]}\n")
+    v.refresh()
+    before = h.read_text(encoding="utf-8")
+    r = v.approve("bad")
+    assert not r["ok"] and "SPEC-FEJL" in r["tekst"]
+    assert h.read_text(encoding="utf-8") == before and bad.exists()
+
+
+def test_only_the_viewer_page_may_post():
+    assert _same_origin({"Host": "127.0.0.1:8765"})
+    assert _same_origin({"Host": "127.0.0.1:8765", "Origin": "http://127.0.0.1:8765"})
+    assert not _same_origin({"Host": "127.0.0.1:8765", "Origin": "https://example.com"})
+    assert not _same_origin({"Host": "127.0.0.1:8765", "Origin": "http://127.0.0.1:9999"})

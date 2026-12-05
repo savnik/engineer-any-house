@@ -288,6 +288,9 @@ def _write_text(text: str, old: dict, new: dict, proposal_text: str = None) -> s
         if not is_list:
             _dict_text(lines, *sec, 2, g, n, replace, insert, [k], ptext)
             continue
+        if not n:   # the last element is deleted: an empty 'section:' would read back as null, not []
+            replace[sec[0]] = (sec[1], [f"{k}: []"])
+            continue
         bl = _blocks(lines, *sec, is_list)
         keys = [str(e.get("id")) for e in g] if is_list else list(g)
         if len(bl) != len(keys):
