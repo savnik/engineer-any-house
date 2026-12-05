@@ -50,7 +50,7 @@
     <span class="legend"><span style="background:var(--sel)"></span>valgt <span style="background:var(--chg);margin-left:8px"></span>ændret i forslaget</span>
     <span id="status">Forbinder …</span>
   </header>
-  <div id="view"><div id="hint">Klik: vælg (klik igen: fravælg) · Shift-klik: flere · Piletaster: flyt (Alt+↑↓: frem/tilbage, Shift: hurtigt) · Dobbeltklik: drej om punktet · Hjul: zoom mod markøren (Shift: hurtigt) · Esc: ryd · H: skjul valgte · G: fremhæv · F: vis hele · træk: drej · højreklik-træk: flyt</div></div>
+  <div id="view"><div id="hint">Klik: vælg (klik igen: fravælg) · Shift-klik: flere · Piletaster: flyt (Alt+↑↓: frem/tilbage, Shift: hurtigt) · Dobbeltklik: drej om punktet · Hjul: zoom i kameraets retning (Shift: hurtigt) · Esc: ryd · H: skjul valgte · G: fremhæv · F: vis hele · træk: drej · højreklik-træk: flyt</div></div>
   <aside>
     <h2>Valgt</h2>
     <div id="sel"><p class="muted">Klik på et element i modellen.</p></div>
@@ -302,8 +302,8 @@ function nudge(key, big, depth) {
   camera.position.add(move); controls.target.add(move);
 }
 
-// Wheel zoom (handled here instead of OrbitControls): the camera moves along the ray under the cursor, so the point
-// under the cursor stays put. The step is a share of the distance to the orbit point, but never below 1 % of the
+// Wheel zoom (handled here instead of OrbitControls): the camera moves straight ahead along its view direction, so the
+// picture zooms around the centre of the view, whatever the cursor points at. The step is a share of the distance to the orbit point, but never below 1 % of the
 // model's size, and the orbit point is pushed ahead when the camera gets close to it – so zoom never stalls.
 // Shift = fast. Trackpads send many small deltas, so the step follows the delta. macOS turns Shift+wheel into deltaX.
 controls.enableZoom = false;
@@ -311,14 +311,11 @@ view.addEventListener("wheel", (e) => {
   e.preventDefault();
   const delta = e.deltaY || e.deltaX;
   if (!delta || !S.root) return;
-  const r = renderer.domElement.getBoundingClientRect();
-  ptr.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
-  ray.setFromCamera(ptr, camera);
   const dist = camera.position.distanceTo(controls.target);
   const size = S.size || dist;
   const amount = Math.min(Math.abs(delta) / (e.deltaMode === 1 ? 3 : 100), 1.5) * (e.ctrlKey ? 2 : 1);
   const step = Math.max(dist * (e.shiftKey ? 0.35 : 0.15), size * 0.01) * amount * (delta < 0 ? 1 : -1);
-  const move = ray.ray.direction.clone().multiplyScalar(step);
+  const move = camera.getWorldDirection(new THREE.Vector3()).multiplyScalar(step);
   camera.position.add(move);
   const minDist = size * 0.03;
   if (camera.position.distanceTo(controls.target) < minDist ||
