@@ -1,5 +1,24 @@
 # Ændringslog
 
+## 2.3.0 – 2026-12-05
+
+- `byg` 1.2.0 → 1.3.0
+- `byg-electrical` 1.0.1 → 1.0.2
+- `byg-plumbing` 1.0.1 → 1.1.0
+
+### electrical-bilag-revision (byg-electrical)
+El-agenten afleverer bilag og revisioner mere fuldstændigt:
+
+- **Bilag og PDF (schematic.md).** Kan agenten ikke selv køre diagramgeneratoren, skriver den en eksportspecifikation (PDF-side = tegningens viewBox, via HTML-side med `@page`) og en tælleliste i notatet. Projektlederen kontrollerer PDF'en mod listen før kontrol. En SVG printet direkte bliver beskåret.
+- **Revision (electrician.md, uden for den fælles protokol).** Revisionsnummer og dato opdateres alle steder (notat, scriptets og tegningens titelfelt), og afledte filer rettes med. Kilder efterprøvet af kontrollen skrives som efterprøvet.
+- **Tjekliste før aflevering** har fået punkter for titelfeltets revision og PDF-specifikationen.
+
+### fast-path (byg)
+Projektlederen har fået en hurtig vej til enkeltspørgsmål. Et spørgsmål, der kan besvares ud fra sagsmappen og almindelig faglig viden, besvares direkte i hovedtråden uden fagkald og kontrol. Svaret slutter med en linje om grundlaget og markeres "ikke kvalitetskontrolleret". Spørgsmålet bliver stadig en leverance med kontrol, når svaret ændrer en godkendt leverance, rører det bærende, el, gas, brand, sikkerhed eller et regelkrav, eller kræver en ny beregning. Baggrunden er en måling på 13 enkeltspørgsmål fra sagerne, hvor fagkald med kontrol kostede ca. 28 gange mere og tog ca. 20 gange længere end et direkte svar, uden at give bedre svar på den slags spørgsmål. Nye evals: `byg/evals/direct-answer-followup` og `byg/evals/escalate-approved-change`.
+
+### vvs-kravliste-benliste-samlingsliste (byg-plumbing)
+VVS-afleveringstjekket for rørføring i en BIM-model er udvidet med kravliste (opgavens krav gjort målbare før design), benliste (fittingmål, mindste c/c og kædebudget pr. rørben) og samlingsliste (dryp over el fra muffezonen), og alle kravfamilier skal regnes om efter enhver flytning. Baggrund: en RCA, hvor rettelser af frigange og dryp skabte nye fejl mod fittingmindstemål.
+
 ## 2.2.0 – 2026-12-03
 
 - `byg` 1.1.0 → 1.2.0
