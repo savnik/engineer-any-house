@@ -84,6 +84,22 @@ class Viewer:
         self.version = 0
         self.cond = threading.Condition()
         self.build_lock = threading.Lock()
+        self.page_version = self._page_version()
+
+    @staticmethod
+    def _page_version() -> str:
+        """Changes when the viewer page changes, so open browsers reload it (hot reload)."""
+        return _sha(VIEWER_HTML)
+
+    def check_page(self) -> bool:
+        v = self._page_version()
+        if v == self.page_version:
+            return False
+        self.page_version = v
+        with self.cond:
+            self.version += 1
+            self.cond.notify_all()
+        return True
 
     # ---------------------------------------------------------------- models
     def specs(self) -> dict:
@@ -129,7 +145,7 @@ class Viewer:
             index = spec_index(spec)
             st.update(glb=glb, ifc=ifc, index=index, elementer=element_map(sidecar, index),
                       etager=sidecar.get("etager") or {}, aendret=touched, fejl=errors,
-                      glb_version=st.get("glb_version", 0) + 1, status="fejl" if errors else "ok")
+                      glb_version=st.get("glb_version", 0) + 1, status="byggefejl" if errors else "ok")
             print(f"[serve] {name}: bygget på {time.time() - t0:.1f} s" + (f", {len(errors)} byggefejl" if errors else ""))
         except SpecError as e:
             st.update(status="fejl", fejl=list(e.errors))
@@ -147,7 +163,7 @@ class Viewer:
                            "fejl": st.get("fejl", [])[:20], "bygget": st.get("bygget"), "aendret": st.get("aendret", []),
                            "glb": f"/glb/{urllib.parse.quote(name)}?v={st.get('glb_version', 0)}" if st.get("glb") else None,
                            "etager": st.get("etager", {})})
-        return {"version": self.version, "modeller": models, "valg": self.selection()}
+        return {"version": self.version, "side": self.page_version, "modeller": models, "valg": self.selection()}
 
     # ---------------------------------------------------------------- selection
     def selection_path(self) -> pathlib.Path:
@@ -195,6 +211,7 @@ class Viewer:
     def watch(self, stop: threading.Event):
         while not stop.is_set():
             try:
+                self.check_page()
                 self.refresh()
             except Exception:
                 traceback.print_exc()

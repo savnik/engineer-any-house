@@ -50,7 +50,7 @@
     <span class="legend"><span style="background:var(--sel)"></span>valgt <span style="background:var(--chg);margin-left:8px"></span>ændret i forslaget</span>
     <span id="status">Forbinder …</span>
   </header>
-  <div id="view"><div id="hint">Klik: vælg · Shift-klik: flere · Esc: ryd · H: skjul valgte · G: fremhæv · F: vis hele · træk: drej · højreklik-træk: flyt</div></div>
+  <div id="view"><div id="hint">Klik: vælg · Shift-klik: flere · Dobbeltklik: drej om punktet · Hjul: zoom mod markøren · Esc: ryd · H: skjul valgte · G: fremhæv · F: vis hele · træk: drej · højreklik-træk: flyt</div></div>
   <aside>
     <h2>Valgt</h2>
     <div id="sel"><p class="muted">Klik på et element i modellen.</p></div>
@@ -71,7 +71,7 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 const $ = (id) => document.getElementById(id);
 const view = $("view");
 const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setPixelRatio(window.devicePixelRatio);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 view.appendChild(renderer.domElement);
 const scene = new THREE.Scene();
@@ -80,10 +80,17 @@ scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8a80, 2.2));
 const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(30, 60, 20); scene.add(sun);
 const camera = new THREE.PerspectiveCamera(45, 1, 0.05, 5000);
 const controls = new OrbitControls(camera, renderer.domElement);
+// Snappy navigation: little inertia, zoom towards the cursor, faster zoom/rotate/pan.
 controls.enableDamping = true;
+controls.dampingFactor = 0.25;
+controls.rotateSpeed = 1.1;
+controls.zoomSpeed = 2.0;
+controls.panSpeed = 1.3;
+controls.zoomToCursor = true;
+controls.screenSpacePanning = true;
 const loader = new GLTFLoader();
 
-const S = { models: [], model: null, glbUrl: null, root: null, map: {}, meshes: [], selected: new Set(),
+const S = window.__bim = { models: [], model: null, glbUrl: null, root: null, map: {}, meshes: [], selected: new Set(),
             hidden: new Set(), hiddenStoreys: new Set(), changed: new Set(), fitted: false, details: {} };
 
 function resize() {
@@ -125,7 +132,7 @@ function applyStyles() {
 }
 
 // ------------------------------------------------------------ loading
-async function loadModel(name, keepCamera) {
+async function loadModel(name) {
   const entry = S.models.find((m) => m.navn === name);
   if (!entry || !entry.glb) return;
   S.model = name;
@@ -142,11 +149,16 @@ async function loadModel(name, keepCamera) {
     if (o.isMesh) { o.userData.info = infoOf(o); o.userData.base = o.material; S.meshes.push(o); }
   });
   scene.add(S.root);
+  // Hidden elements and the selection follow the element tag across models (same id = same element), so switching
+  // between the main model and a proposal shows the same view. Hidden tags missing here stay hidden for the next model.
   const known = new Set(Object.values(map).map((v) => v.tag));
+  const before = S.selected.size;
   for (const t of [...S.selected]) if (!known.has(t)) S.selected.delete(t);
+  if (S.selected.size !== before || (S.selected.size && S.postedModel !== name)) postSelection();
   renderStoreys(entry.etager || {});
   applyStyles();
-  if (!keepCamera || !S.fitted) fit();
+  renderStatus();
+  if (!S.fitted) fit();   // only the first model is fitted; after that the camera stays put (F / "Vis hele" refits)
   renderSelection();
 }
 
@@ -177,7 +189,7 @@ function renderModels(models) {
   for (const m of models) {
     const o = document.createElement("option");
     o.value = m.navn;
-    o.textContent = (m.navn === "hovedmodel" ? "Hovedmodel" : `Forslag: ${m.navn}`) + (m.status === "fejl" ? " ⚠" : "");
+    o.textContent = (m.navn === "hovedmodel" ? "Hovedmodel" : `Forslag: ${m.navn}`) + (m.status !== "ok" ? " ⚠" : "");
     sel.append(o);
   }
   sel.value = models.some((m) => m.navn === current) ? current : (models[0] || {}).navn;
@@ -187,9 +199,10 @@ function renderStatus() {
   const m = S.models.find((x) => x.navn === S.model);
   const st = $("status");
   if (!m) { st.textContent = "Ingen model"; return; }
-  const bad = m.status === "fejl";
+  const bad = m.status !== "ok";
   st.className = bad ? "bad" : "";
-  st.textContent = bad ? `${m.fil}: fejl i seneste ændring – viser sidste gode version` : `${m.fil} · bygget ${m.bygget}`;
+  st.textContent = m.status === "fejl" ? `${m.fil}: kunne ikke bygges – viser sidste gode version`
+    : m.status === "byggefejl" ? `${m.fil} · bygget ${m.bygget} med ${m.fejl.length} byggefejl` : `${m.fil} · bygget ${m.bygget}`;
   $("errwrap").hidden = !bad;
   $("errors").textContent = (m.fejl || []).join("\n");
 }
@@ -230,12 +243,15 @@ async function renderSelection() {
 }
 
 let postTimer = null;
-function selectionChanged() {
-  applyStyles(); renderSelection();
+function postSelection() {
   clearTimeout(postTimer);
-  postTimer = setTimeout(() => fetch("/api/selection", { method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ model: S.model, tags: [...S.selected] }) }), 150);
+  postTimer = setTimeout(() => {
+    S.postedModel = S.model;
+    fetch("/api/selection", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model: S.model, tags: [...S.selected] }) });
+  }, 150);
 }
+function selectionChanged() { applyStyles(); renderSelection(); postSelection(); }
 
 const ray = new THREE.Raycaster(), ptr = new THREE.Vector2();
 let down = null;
@@ -252,6 +268,17 @@ renderer.domElement.addEventListener("pointerup", (e) => {
   if (e.shiftKey) { if (tag) S.selected.has(tag) ? S.selected.delete(tag) : S.selected.add(tag); }
   else { S.selected.clear(); if (tag) S.selected.add(tag); }
   selectionChanged();
+});
+
+// Double-click: orbit around the point under the cursor (with the view direction kept).
+renderer.domElement.addEventListener("dblclick", (e) => {
+  const r = renderer.domElement.getBoundingClientRect();
+  ptr.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+  ray.setFromCamera(ptr, camera);
+  const hit = ray.intersectObjects(S.meshes.filter((m) => m.visible && m.material !== m.userData.ghostMat), false)[0];
+  if (!hit) return;
+  camera.position.add(hit.point.clone().sub(controls.target));
+  controls.target.copy(hit.point);
 });
 
 function hideSelected() { for (const t of S.selected) S.hidden.add(t); S.selected.clear(); selectionChanged(); }
@@ -273,15 +300,39 @@ $("copy").onclick = async () => {
   catch { $("ref").select(); document.execCommand("copy"); $("copy").textContent = "Kopieret ✓"; }
   setTimeout(() => { $("copy").textContent = "Kopiér"; }, 1200);
 };
-$("model").onchange = (e) => { S.selected.clear(); S.hidden.clear(); selectionChanged(); loadModel(e.target.value, true); };
+$("model").onchange = (e) => loadModel(e.target.value);
+
+// ------------------------------------------------------------ hot reload
+// Model changes are loaded in place. When the viewer page itself changes, it reloads and gets the view back from
+// sessionStorage: camera, model, hidden elements and storeys, selection and highlight.
+const VIEW_KEY = "bim-visning";
+function saveView() {
+  sessionStorage.setItem(VIEW_KEY, JSON.stringify({ model: S.model, cam: camera.position.toArray(), target: controls.target.toArray(),
+    hidden: [...S.hidden], storeys: [...S.hiddenStoreys], selected: [...S.selected], ghost: $("ghost").checked }));
+}
+function restoreView() {
+  let v; try { v = JSON.parse(sessionStorage.getItem(VIEW_KEY) || "null"); } catch { v = null; }
+  if (!v) return;
+  S.hidden = new Set(v.hidden || []); S.hiddenStoreys = new Set(v.storeys || []); S.selected = new Set(v.selected || []);
+  $("ghost").checked = !!v.ghost;
+  if (v.cam && v.target) { camera.position.fromArray(v.cam); controls.target.fromArray(v.target); S.fitted = true; }
+  S.wanted = v.model;
+}
+restoreView();
+window.addEventListener("beforeunload", saveView);
+let pageVersion = null;
 
 // ------------------------------------------------------------ live updates
 function onSummary(data) {
+  if (pageVersion && data.side && data.side !== pageVersion) { saveView(); location.reload(); return; }
+  pageVersion = pageVersion || data.side;
   S.models = data.modeller || [];
   renderModels(S.models);
+  if (S.wanted && S.models.some((m) => m.navn === S.wanted)) { $("model").value = S.wanted; }
+  S.wanted = null;
   const name = $("model").value;
   const entry = S.models.find((m) => m.navn === name);
-  if (entry && entry.glb && (name !== S.model || entry.glb !== S.glbUrl)) loadModel(name, name === S.model);
+  if (entry && entry.glb && (name !== S.model || entry.glb !== S.glbUrl)) loadModel(name);
   else if (entry) { S.changed = new Set(entry.aendret || []); applyStyles(); }
   renderStatus();
 }

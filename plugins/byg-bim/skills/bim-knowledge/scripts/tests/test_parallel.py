@@ -200,6 +200,19 @@ def test_http_api(viewer):
         server.server_close()
 
 
+def test_page_change_bumps_version_for_hot_reload(viewer, monkeypatch, tmp_path):
+    from bimlib import server
+    page = tmp_path / "index.html"
+    page.write_text("v1", encoding="utf-8")
+    monkeypatch.setattr(server, "VIEWER_HTML", page)
+    viewer.check_page()
+    v, side = viewer.version, viewer.summary()["side"]
+    assert not viewer.check_page()
+    page.write_text("v2", encoding="utf-8")
+    assert viewer.check_page()
+    assert viewer.version == v + 1 and viewer.summary()["side"] != side
+
+
 def test_element_map_skips_entries_without_guid():
     index = spec_index({"vaegge": [{"id": "A"}]})
     m = element_map({"elementer": {"A.1": {"guid": "1uPrPGqWvIdgVr$z5MAvBs", "klasse": "IfcWall", "etage": "S"},
