@@ -1,5 +1,12 @@
 # Ændringslog
 
+## 2.4.0 – 2026-12-05
+
+- `byg-bim` 1.1.0 → 1.2.0
+
+### bim-parallel-viewer (byg-bim)
+BIM: hurtige iterationer og flere chats på samme model. `bim.py apply` laver en lille rettelse i ét kald (rebase, byg, tjek, flet), `bim.py rebase` flytter et forslag op på den nuværende hovedmodel, og fletninger er beskyttet af en lås. Ny lokal 3D-visning `bim.py serve <sagsmappe>/bim`, der opdateres live, når en chat ændrer modellen eller et forslag; klik på et element vælger det, og `bim.py selection` viser valget, så Claude kan arbejde på "den valgte væg". `/byg-bim:viewer` starter visningen fra en chat. Review viser forslagets ændringer i 3D, og Approve (efter Review) fletter forslaget ind.
+
 ## 2.3.0 – 2026-12-05
 
 - `byg` 1.2.0 → 1.3.0
