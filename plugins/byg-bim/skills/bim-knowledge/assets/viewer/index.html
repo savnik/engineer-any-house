@@ -50,7 +50,7 @@
     <span class="legend"><span style="background:var(--sel)"></span>valgt <span style="background:var(--chg);margin-left:8px"></span>ændret i forslaget</span>
     <span id="status">Forbinder …</span>
   </header>
-  <div id="view"><div id="hint">Klik: vælg (klik igen: fravælg) · Shift-klik: flere · Piletaster: flyt (Alt+↑↓: frem/tilbage, Shift: hurtigt) · Dobbeltklik: drej om punktet · Hjul: zoom i kameraets retning (Shift: hurtigt) · Esc: ryd · H: skjul valgte · G: fremhæv · F: vis hele · træk: drej · højreklik-træk: flyt</div></div>
+  <div id="view"><div id="hint">Klik: vælg (klik igen: fravælg) · Shift-klik: flere · Piletaster: flyt (Alt+↑↓: frem/tilbage, Shift: hurtigt) · Dobbeltklik: drej om punktet · Hjul: zoom i kameraets retning (Shift: hurtigt) · Esc: ryd · Ctrl/⌘+Z: fortryd (Shift: gentag) · H: skjul valgte · G: fremhæv · F: vis hele · træk: drej · højreklik-træk: flyt</div></div>
   <aside>
     <h2>Valgt</h2>
     <div id="sel"><p class="muted">Klik på et element i modellen.</p></div>
@@ -179,7 +179,7 @@ function renderStoreys(etager) {
   for (const [id, e] of Object.entries(etager).sort((a, b) => a[1].kote - b[1].kote)) {
     const l = document.createElement("label");
     const c = document.createElement("input"); c.type = "checkbox"; c.checked = !S.hiddenStoreys.has(id);
-    c.onchange = () => { c.checked ? S.hiddenStoreys.delete(id) : S.hiddenStoreys.add(id); applyStyles(); };
+    c.onchange = () => record(() => { c.checked ? S.hiddenStoreys.delete(id) : S.hiddenStoreys.add(id); });
     l.append(c, ` ${e.navn} (${id}, kote ${e.kote})`); box.append(l);
   }
 }
@@ -257,8 +257,8 @@ function selectionChanged() { applyStyles(); renderSelection(); postSelection();
 const ray = new THREE.Raycaster(), ptr = new THREE.Vector2();
 let down = null;
 renderer.domElement.addEventListener("pointerdown", (e) => { down = [e.clientX, e.clientY]; document.activeElement?.blur(); });
-renderer.domElement.addEventListener("pointerup", (e) => {
-  if (!down || e.button !== 0 || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4) return;
+renderer.domElement.addEventListener("click", (e) => {
+  if (!down || e.button !== 0 || e.detail > 1 || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4) return;
   const r = renderer.domElement.getBoundingClientRect();
   ptr.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
   ray.setFromCamera(ptr, camera);
@@ -266,14 +266,15 @@ renderer.domElement.addEventListener("pointerup", (e) => {
   const hits = ray.intersectObjects(S.meshes.filter((m) => m.visible), false).filter((h) => h.object.userData.info);
   const hit = (ghost && hits.find((h) => solid(h.object.userData.info))) || hits[0];
   const tag = hit && hit.object.userData.info.tag;
-  if (e.shiftKey) { if (tag) S.selected.has(tag) ? S.selected.delete(tag) : S.selected.add(tag); }
-  else {
-    // A click on the (only) selected element deselects it; a click on empty space clears the selection.
-    const only = S.selected.size === 1 && S.selected.has(tag);
-    S.selected.clear();
-    if (tag && !only) S.selected.add(tag);
-  }
-  selectionChanged();
+  record(() => {
+    if (e.shiftKey) { if (tag) S.selected.has(tag) ? S.selected.delete(tag) : S.selected.add(tag); }
+    else {
+      // A click on the (only) selected element deselects it; a click on empty space clears the selection.
+      const only = S.selected.size === 1 && S.selected.has(tag);
+      S.selected.clear();
+      if (tag && !only) S.selected.add(tag);
+    }
+  });
 });
 
 // Double-click: orbit around the point under the cursor (with the view direction kept).
@@ -325,21 +326,50 @@ view.addEventListener("wheel", (e) => {
   scheduleSave();
 }, { capture: true, passive: false });
 
-function hideSelected() { for (const t of S.selected) S.hidden.add(t); S.selected.clear(); selectionChanged(); }
-function showAll() { S.hidden.clear(); S.hiddenStoreys.clear(); renderStoreys((S.models.find((m) => m.navn === S.model) || {}).etager || {}); applyStyles(); }
+function hideSelected() { record(() => { for (const t of S.selected) S.hidden.add(t); S.selected.clear(); }); }
+function showAll() { record(() => { S.hidden.clear(); S.hiddenStoreys.clear(); }); }
+
+// Undo/redo of view actions (Ctrl/Cmd+Z, Shift+Ctrl/Cmd+Z or Ctrl+Y): hide, show all, storeys, highlight and
+// selection. Only the view – the model files are never changed from here. Camera moves are not recorded.
+const undo = [], redo = [];
+const snap = () => JSON.stringify({ hidden: [...S.hidden], storeys: [...S.hiddenStoreys], selected: [...S.selected],
+                                     ghost: $("ghost").checked });
+function setView(json) {
+  const v = JSON.parse(json);
+  S.hidden = new Set(v.hidden); S.hiddenStoreys = new Set(v.storeys); S.selected = new Set(v.selected);
+  $("ghost").checked = v.ghost;
+}
+function refreshView() {
+  renderStoreys((S.models.find((m) => m.navn === S.model) || {}).etager || {});
+  selectionChanged();
+}
+function record(fn) {
+  const before = snap();
+  fn();
+  if (snap() !== before) { undo.push(before); if (undo.length > 200) undo.shift(); redo.length = 0; }
+  refreshView();
+}
+function step(from, to) {
+  if (!from.length) return;
+  to.push(snap()); setView(from.pop()); refreshView();
+}
 window.addEventListener("keydown", (e) => {
   if (e.target.tagName === "TEXTAREA" || e.target.tagName === "INPUT") return;
-  if (e.key === "Escape") { S.selected.clear(); selectionChanged(); }
+  const mod = e.ctrlKey || e.metaKey;
+  if (mod && e.key.toLowerCase() === "z") { e.preventDefault(); e.shiftKey ? step(redo, undo) : step(undo, redo); return; }
+  if (mod && e.key.toLowerCase() === "y") { e.preventDefault(); step(redo, undo); return; }
+  if (mod || e.altKey && !e.key.startsWith("Arrow")) return;
+  if (e.key === "Escape") record(() => S.selected.clear());
   if (e.key.toLowerCase() === "h") e.shiftKey ? showAll() : hideSelected();
   if (e.key.toLowerCase() === "f") fit();
-  if (e.key.toLowerCase() === "g") { $("ghost").checked = !$("ghost").checked; applyStyles(); }
+  if (e.key.toLowerCase() === "g") record(() => { $("ghost").checked = !$("ghost").checked; });
   if (e.key.startsWith("Arrow")) { e.preventDefault(); nudge(e.key, e.shiftKey, e.altKey); }
 });
 $("hide").onclick = hideSelected;
 $("showall").onclick = showAll;
 $("fit").onclick = () => fit();
-$("ghost").onchange = applyStyles;
-$("clear").onclick = () => { S.selected.clear(); selectionChanged(); };
+$("ghost").onchange = () => { $("ghost").checked = !$("ghost").checked; record(() => { $("ghost").checked = !$("ghost").checked; }); };
+$("clear").onclick = () => record(() => S.selected.clear());
 $("copy").onclick = async () => {
   try { await navigator.clipboard.writeText($("ref").value); $("copy").textContent = "Kopieret ✓"; }
   catch { $("ref").select(); document.execCommand("copy"); $("copy").textContent = "Kopieret ✓"; }
