@@ -140,6 +140,26 @@ def _merge(a):
     return merge(a.proposal, dry_run=a.dry_run, force=a.force, note=a.note)
 
 
+def _rebase(a):
+    from .merge import rebase
+    return rebase(a.proposal, force=a.force)
+
+
+def _apply(a):
+    from .quickedit import apply
+    return apply(a.proposal, note=a.note)
+
+
+def _serve(a):
+    from .server import serve
+    return serve(pathlib.Path(a.bim_dir), port=a.port, open_browser=not a.no_browser)
+
+
+def _selection(a):
+    from .server import print_selection
+    return print_selection(pathlib.Path(a.bim_dir))
+
+
 def _property_card(a):
     from .property_card import generate, import_card
     return import_card(a.model, a.import_) if a.import_ else generate(a.model, check=a.check)
@@ -193,6 +213,15 @@ def main(argv):
     x.set_defaults(fn=_proposal)
     x = sp.add_parser("merge"); x.add_argument("proposal"); x.add_argument("--dry-run", action="store_true")
     x.add_argument("--force", action="store_true"); x.add_argument("--note"); x.set_defaults(fn=_merge)
+    x = sp.add_parser("rebase", help="flyt et forslag op på den nuværende hovedmodel (stopper ved konflikt)")
+    x.add_argument("proposal"); x.add_argument("--force", action="store_true"); x.set_defaults(fn=_rebase)
+    x = sp.add_parser("apply", help="hurtig rettelse: rebase, byg, tjek og flet et lille forslag i ét skridt")
+    x.add_argument("proposal"); x.add_argument("--note"); x.set_defaults(fn=_apply)
+    x = sp.add_parser("serve", help="lokal 3D-visning med live opdatering og klik-valg af elementer")
+    x.add_argument("bim_dir", help="sagens bim-mappe (med model.yaml)"); x.add_argument("--port", type=int, default=8765)
+    x.add_argument("--no-browser", action="store_true"); x.set_defaults(fn=_serve)
+    x = sp.add_parser("selection", help="de elementer, der er valgt i visningen (bim.py serve)")
+    x.add_argument("bim_dir"); x.set_defaults(fn=_selection)
     x = sp.add_parser("property-card"); x.add_argument("model"); x.add_argument("--check", action="store_true")
     x.add_argument("--import", dest="import_"); x.set_defaults(fn=_property_card)
     x = sp.add_parser("panel"); x.add_argument("spec"); x.add_argument("--tavle"); x.add_argument("--out")

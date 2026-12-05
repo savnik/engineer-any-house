@@ -151,6 +151,10 @@ def generate(model, check=False, quiet=False) -> int:
         print(f"{'OK' if ok else 'AFVIGER'}: {card_path} {'svarer til' if ok else 'svarer ikke til'} {model.name}"
               + ("" if ok else " – nogen har rettet i kortet; flyt rettelsen til et forslag, og generér igen"))
         return 0 if ok else 1
+    if not card_path.parent.is_dir():
+        # E.g. a copy of the model outside byg-cases: the card's folder is not there. The model itself is fine.
+        print(f"  advarsel: ejendomskortet er ikke skrevet – mappen {card_path.parent} findes ikke")
+        return 0
     card_path.write_text(md, encoding="utf-8")
     if not quiet:
         print(f"SKREVET {card_path} ({len(d.get('fakta') or [])} fakta)")

@@ -1,0 +1,663 @@
+<!DOCTYPE html>
+<html lang="da">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BIM-visning</title>
+<style>
+  :root { --bg:#f4f4f2; --panel:#fff; --line:#d9d9d4; --ink:#1d1d1b; --muted:#6b6b66; --sel:#1f6feb; --chg:#d97706; --bad:#c2410c; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; color:var(--ink); background:var(--bg); }
+  #app { display:grid; grid-template-columns: 1fr 340px; grid-template-rows: auto 1fr; height:100%; }
+  header { grid-column: 1 / 3; display:flex; gap:10px; align-items:center; padding:8px 12px; background:var(--panel); border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  header select, header button { font:inherit; padding:4px 8px; border:1px solid var(--line); border-radius:6px; background:#fff; cursor:pointer; }
+  header button:hover { border-color:#999; }
+  #status { color:var(--muted); margin-left:auto; }
+  #status.bad { color:var(--bad); font-weight:600; }
+  #review { font-weight:600; }
+  #review.on { background:#1d1d1b; color:#fff; border-color:#1d1d1b; }
+  #approve { font-size:15px; font-weight:700; padding:8px 22px; color:#fff; background:#15803d; border:1px solid #116b33; border-radius:8px; }
+  #approve:hover { background:#116b33; }
+  #approve:disabled, #review:disabled { opacity:.4; cursor:not-allowed; }
+  #diffwrap > summary { cursor:pointer; list-style:none; }
+  #diffwrap > summary::-webkit-details-marker { display:none; }
+  #diffwrap > summary h2 { display:inline; }
+  #diffwrap > summary h2::before { content:"▸ "; }
+  #diffwrap[open] > summary h2::before { content:"▾ "; }
+  #diffwrap { margin-bottom:6px; }
+  #diff details > summary { cursor:pointer; }
+  #diff .grp { margin:6px 0 2px; font-weight:600; }
+  #diff .grp span { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:6px; vertical-align:middle; }
+  #diff a { display:block; color:var(--ink); text-decoration:none; padding:1px 4px; border-radius:4px; cursor:pointer; }
+  #diff a:hover { background:#f0f0ec; }
+  .copybox { position:relative; }
+  .copyicon { position:absolute; top:4px; right:4px; width:26px; height:26px; padding:4px; border:1px solid var(--line);
+              border-radius:6px; background:#ffffffd9; cursor:pointer; color:var(--muted); line-height:0; }
+  .copyicon:hover { color:var(--ink); border-color:#999; }
+  .copyicon.done { color:#15803d; border-color:#15803d; }
+  #errors { padding-right:34px; }
+  #msg { padding-right:36px !important; }
+  #msg { white-space:pre-wrap; font-size:12px; padding:8px; border-radius:6px; margin-bottom:8px; }
+  #msg.ok { background:#dcfce7; color:#14532d; } #msg.bad { background:#ffedd5; color:#7c2d12; }
+  #view { position:relative; overflow:hidden; }
+  #view canvas { display:block; }
+  #hint { position:absolute; left:12px; bottom:10px; color:var(--muted); background:#ffffffcc; padding:4px 8px; border-radius:6px; pointer-events:none; }
+  aside { background:var(--panel); border-left:1px solid var(--line); overflow:auto; padding:12px; }
+  aside h2 { font-size:12px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); margin:14px 0 6px; }
+  aside h2:first-child { margin-top:0; }
+  .el { border:1px solid var(--line); border-radius:8px; padding:8px; margin-bottom:8px; }
+  .el b { font-size:14px; }
+  .el .meta { color:var(--muted); }
+  .el pre { white-space:pre-wrap; word-break:break-word; background:#f7f7f5; padding:6px; border-radius:6px; margin:6px 0 0; font-size:11.5px; }
+  #ref { width:100%; min-height:64px; font:12px ui-monospace, Menlo, monospace; border:1px solid var(--line); border-radius:6px; padding:6px; resize:vertical; }
+  .row { display:flex; gap:6px; margin-top:6px; }
+  .row button { flex:1; font:inherit; padding:5px; border:1px solid var(--line); border-radius:6px; background:#fff; cursor:pointer; }
+  #storeys label { display:block; }
+  #errors { color:var(--bad); white-space:pre-wrap; font-size:12px; }
+  .legend span { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:4px; vertical-align:middle; }
+  .muted { color:var(--muted); }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="app">
+  <header>
+    <label>Model <select id="model"></select></label>
+    <button id="fit" title="Zoom til hele modellen">Vis hele</button>
+    <button id="hide" title="Skjul de valgte elementer (H eller Ctrl+H)">Skjul valgte</button>
+    <button id="showall" title="Vis alle skjulte elementer (Shift+H eller Ctrl+Shift+H)">Vis alle</button>
+    <label title="Alt andet end det valgte og det ændrede bliver gennemsigtigt (G)"><input type="checkbox" id="ghost"> Fremhæv valg og ændringer</label>
+    <span class="legend"><span style="background:var(--sel)"></span>valgt <span style="background:var(--chg);margin-left:8px"></span>ændret i forslaget</span>
+    <span id="status">Forbinder …</span>
+    <button id="review" title="Vis forskellen mellem forslaget og hovedmodellen i 3D (R)">Review</button>
+    <button id="approve" title="Godkend forslaget og flet det ind i hovedmodellen">Approve</button>
+  </header>
+  <div id="view"><div id="hint">Klik: vælg (klik igen: fravælg) · Ctrl-klik (eller Shift): flere · Piletaster: flyt (Alt+↑↓: frem/tilbage, Shift: hurtigt) · Dobbeltklik: drej om punktet · Hjul: zoom i kameraets retning (Shift: hurtigt) · Esc: ryd · Ctrl/⌘+Z: fortryd (Shift: gentag) · Ctrl/⌘+C: kopiér til chatten · H / Ctrl+H: skjul valgte (Shift: vis alle) · G: fremhæv · R: review · F: vis hele · træk: drej · højreklik-træk: flyt</div></div>
+  <aside>
+    <div class="copybox"><div id="msg" hidden></div><button class="copyicon" data-copy="msg" title="Kopiér beskeden" hidden></button></div>
+    <details id="diffwrap" hidden><summary><h2 id="diffhead">Ændringer mod hovedmodellen</h2></summary><div id="diff"></div></details>
+    <h2>Valgt</h2>
+    <div id="sel"><p class="muted">Klik på et element i modellen.</p></div>
+    <h2>Til chatten</h2>
+    <textarea id="ref" readonly placeholder="Vælg et element …"></textarea>
+    <div class="row"><button id="copy" title="Kopiér til chatten (Ctrl/⌘+C)">Kopiér</button><button id="clear">Ryd valg</button></div>
+    <p class="muted">Valget gemmes også i <code>bim/selection.json</code>. Skriv fx „gør den valgte væg 150 mm tyk“ i en chat – Claude læser valget med <code>bim.py selection</code>.</p>
+    <h2>Etager</h2>
+    <div id="storeys"></div>
+    <div id="errwrap" hidden><h2>Fejl</h2><div class="copybox"><div id="errors"></div><button class="copyicon" data-copy="errors" title="Kopiér fejlene"></button></div></div>
+  </aside>
+</div>
+<script type="module">
+import * as THREE from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+
+const $ = (id) => document.getElementById(id);
+const view = $("view");
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+view.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xf4f4f2);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8a80, 2.2));
+const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(30, 60, 20); scene.add(sun);
+const camera = new THREE.PerspectiveCamera(45, 1, 0.05, 5000);
+const controls = new OrbitControls(camera, renderer.domElement);
+// Snappy navigation: little inertia, faster rotate/pan (zoom: see the wheel handler below).
+controls.enableDamping = true;
+controls.dampingFactor = 0.25;
+controls.rotateSpeed = 1.1;
+controls.panSpeed = 1.3;
+controls.screenSpacePanning = true;
+const loader = new GLTFLoader();
+
+const S = window.__bim = { camera, controls, models: [], model: null, glbUrl: null, root: null, map: {}, meshes: [], selected: new Set(),
+            hidden: new Set(), hiddenStoreys: new Set(), changed: new Set(), fitted: false, details: {} };
+
+function resize() {
+  const r = view.getBoundingClientRect();
+  renderer.setSize(r.width, r.height); camera.aspect = r.width / r.height; camera.updateProjectionMatrix();
+}
+new ResizeObserver(resize).observe(view);
+renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); });
+
+// ------------------------------------------------------------ materials
+const tint = (m, hex, alpha) => {
+  const c = m.clone();
+  c.emissive = new THREE.Color(hex); c.emissiveIntensity = 0.55;
+  if (alpha !== undefined) { c.transparent = true; c.opacity = alpha; c.depthWrite = false; }
+  return c;
+};
+const ghostOf = (m) => { const c = m.clone(); c.transparent = true; c.opacity = 0.05; c.depthWrite = false; c.emissive = new THREE.Color(0x000000); return c; };
+
+const ghostOn = () => $("ghost").checked && (S.selected.size > 0 || S.changed.size > 0);
+const solid = (info) => info && (S.selected.has(info.tag) || (info.id && S.changed.has(info.id)));
+
+function infoOf(obj) {
+  for (let o = obj; o; o = o.parent) if (S.map[o.name]) return S.map[o.name];
+  return null;
+}
+
+function applyStyles() {
+  scheduleSave();
+  const ghost = ghostOn();
+  for (const m of S.meshes) {
+    const info = m.userData.info, base = m.userData.base;
+    const sel = info && S.selected.has(info.tag);
+    const chg = info && info.id && S.changed.has(info.id);
+    const kind = S.review && info && S.review.kind[info.tag];
+    m.material = sel ? (m.userData.selMat ??= tint(base, 0x1f6feb))
+               : S.review ? (kind ? (m.userData[kind] ??= tint(base, DIFF_COLOR[kind])) : (m.userData.ghostMat ??= ghostOf(base)))
+               : chg ? (m.userData.chgMat ??= tint(base, 0xd97706))
+               : ghost ? (m.userData.ghostMat ??= ghostOf(base))
+               : base;
+    m.visible = !(info && (S.hidden.has(info.tag) || S.hiddenStoreys.has(info.etage)));
+  }
+  if (S.review && S.review.root) {
+    for (const m of S.review.meshes) {
+      const info = m.userData.info;
+      m.visible = !!info && !S.hidden.has(info.tag) && !S.hiddenStoreys.has(info.etage);
+    }
+  }
+}
+
+// ------------------------------------------------------------ review (3D diff) and approval
+const DIFF_COLOR = { ny: 0x16a34a, aendret: 0xd97706, nedrives: 0xdc2626 };
+const DIFF_LABEL = { ny: ["Nye", "#16a34a"], aendret: ["Ændrede", "#d97706"], nedrives: ["Nedrives", "#dc2626"],
+                     fjernet: ["Fjernede", "#dc2626"] };
+const oldMat = (alpha) => new THREE.MeshStandardMaterial({ color: 0xdc2626, transparent: true, opacity: alpha, depthWrite: false });
+
+async function enterReview() {
+  const name = S.model, main = S.models.find((m) => m.navn === "hovedmodel");
+  if (!name || name === "hovedmodel" || !main) return;
+  const [diff, map, gltf] = await Promise.all([
+    fetch(`/api/diff?model=${encodeURIComponent(name)}`).then((r) => r.json()),
+    fetch("/api/elements?model=hovedmodel").then((r) => r.json()),
+    loader.loadAsync(main.glb),
+  ]);
+  if (diff.fejl) { showMsg(diff.fejl, false); return; }
+  const keepOpen = !!(S.review && S.review.model === name && $("diffwrap").open);
+  exitReview(true);
+  const kind = {};
+  for (const k of ["ny", "aendret", "nedrives"]) for (const e of diff[k]) kind[e.tag] = k;
+  // From the main model, show only what the proposal removes (red) and the old version of what it changes (faint red).
+  const removed = new Set(diff.fjernet.map((e) => e.tag)), changed = new Set(diff.aendret.map((e) => e.tag));
+  const meshes = [], red = oldMat(0.45), faint = oldMat(0.15);
+  gltf.scene.traverse((o) => {
+    if (!o.isMesh) return;
+    let info = null;
+    for (let x = o; x && !info; x = x.parent) info = map[x.name] || null;
+    if (info && (removed.has(info.tag) || changed.has(info.tag))) {
+      o.userData.info = info; o.material = removed.has(info.tag) ? red : faint; o.renderOrder = 2; meshes.push(o);
+    } else o.visible = false;
+  });
+  scene.add(gltf.scene);
+  S.review = { model: name, diff, kind, root: gltf.scene, meshes };
+  $("review").classList.add("on");
+  $("diffwrap").open = keepOpen;   // folded when Review starts; stays as it was on a live update
+  renderDiff();
+  applyStyles();
+  approveLabel();
+}
+
+function exitReview(quiet) {
+  if (S.review && S.review.root) scene.remove(S.review.root);
+  S.review = null;
+  $("review").classList.remove("on");
+  $("diffwrap").hidden = true;
+  if (!quiet) applyStyles();
+  approveLabel();
+}
+
+function renderDiff() {
+  const d = S.review.diff, box = $("diff");
+  const total = d.ny.length + d.aendret.length + d.nedrives.length + d.fjernet.length;
+  box.innerHTML = total ? "" : '<p class="muted">Forslaget ændrer ingen elementer.</p>';
+  // Folded by default: the heading shows the counts; click it (or a group) to see the elements.
+  const counts = ["ny", "aendret", "nedrives", "fjernet"].filter((k) => d[k].length)
+    .map((k) => `${d[k].length} ${DIFF_LABEL[k][0].toLowerCase()}`).join(", ");
+  $("diffhead").textContent = `Ændringer mod hovedmodellen${counts ? ` (${counts})` : ""}`;
+  for (const k of ["ny", "aendret", "nedrives", "fjernet"]) {
+    if (!d[k].length) continue;
+    const [label, color] = DIFF_LABEL[k];
+    const grp = document.createElement("details");
+    grp.innerHTML = `<summary class="grp"><span style="background:${color}"></span>${label} (${d[k].length})</summary>`;
+    for (const e of d[k]) {
+      const a = document.createElement("a");
+      a.textContent = `${e.tag} · ${cls(e.klasse)} · etage ${e.etage}`;
+      a.onclick = () => focusTag(e.tag, k === "fjernet");
+      grp.append(a);
+    }
+    box.append(grp);
+  }
+  box.insertAdjacentHTML("beforeend", `<p class="muted">${d.uaendret} uændrede elementer er gennemsigtige.</p>`);
+  $("diffwrap").hidden = false;
+}
+
+function focusTag(tag, fromMain) {
+  const list = fromMain ? S.review.meshes : S.meshes;
+  const objs = list.filter((m) => m.userData.info && m.userData.info.tag === tag);
+  if (!fromMain) record(() => { S.selected.clear(); S.selected.add(tag); });
+  if (objs.length) {
+    const box = new THREE.Box3(); objs.forEach((o) => box.expandByObject(o));
+    const center = box.getCenter(new THREE.Vector3());
+    const dist = Math.max(box.getSize(new THREE.Vector3()).length() * 1.8, (S.size || 10) * 0.08);
+    const dir = new THREE.Vector3().subVectors(camera.position, controls.target).normalize();
+    controls.target.copy(center); camera.position.copy(center).addScaledVector(dir, dist);
+  }
+}
+
+function showMsg(text, ok) {
+  const m = $("msg"), icon = document.querySelector('[data-copy="msg"]');
+  m.hidden = false; icon.hidden = false; m.className = ok ? "ok" : "bad"; m.textContent = text;
+  if (ok) setTimeout(() => { m.hidden = true; icon.hidden = true; }, 6000);
+}
+
+function updateButtons() {
+  const proposal = S.model && S.model !== "hovedmodel";
+  $("review").disabled = !proposal; $("approve").disabled = !proposal;
+  if (!proposal && S.review) exitReview();
+  approveLabel();
+}
+
+// The flow is Review, then Approve: with Review open for this proposal one click merges; otherwise the first click
+// opens Review, and the label tells that the next click merges.
+const reviewing = () => !!(S.review && S.review.model === S.model);
+function approveLabel() {
+  const btn = $("approve");
+  if (btn.dataset.busy) return;
+  btn.textContent = reviewing() ? `Approve – flet ${S.model} ind` : "Approve";
+  btn.title = !S.model || S.model === "hovedmodel" ? "Vælg et forslag i Model-listen"
+    : reviewing() ? `Flet ${S.model} ind i hovedmodellen` : `Åbn Review af ${S.model}; næste klik fletter det ind`;
+}
+
+async function approve() {
+  const btn = $("approve"), name = S.model;
+  if (!name || name === "hovedmodel" || btn.dataset.busy) return;
+  if (!reviewing()) { await enterReview(); return; }   // first see the changes, then approve
+  btn.dataset.busy = "1"; btn.disabled = true; btn.textContent = "Fletter …";
+  try {
+    const r = await fetch("/api/approve", { method: "POST", headers: { "Content-Type": "application/json" },
+                                            body: JSON.stringify({ model: name }) }).then((x) => x.json());
+    if (r.ok) { exitReview(); showMsg(`${name} er godkendt og flettet ind i hovedmodellen.\n\n${r.tekst}`, true); }
+    else showMsg(r.fejl || `${name} blev ikke flettet:\n\n${r.tekst}`, false);
+  } catch (err) {
+    // No answer (the server was stopped or restarted mid-way): tell what happened to the proposal.
+    await new Promise((res) => setTimeout(res, 1500));
+    const now = await fetch("/api/models").then((x) => x.json()).catch(() => null);
+    const still = now && now.modeller.some((m) => m.navn === name);
+    showMsg(!now ? `Ingen forbindelse til bim.py serve (${err.message}). Start den igen – ${name} er ikke bekræftet flettet.`
+      : still ? `Godkendelsen blev afbrudt, og ${name} er IKKE flettet ind. Prøv igen.`
+      : `Forbindelsen blev afbrudt, men ${name} er flettet ind i hovedmodellen.`, !now || still ? false : true);
+  }
+  delete btn.dataset.busy; updateButtons();
+}
+
+// ------------------------------------------------------------ loading
+async function loadModel(name) {
+  const entry = S.models.find((m) => m.navn === name);
+  if (!entry || !entry.glb) return;
+  S.model = name;
+  S.glbUrl = entry.glb;
+  S.changed = new Set(entry.aendret || []);
+  const [map, gltf] = await Promise.all([
+    fetch(`/api/elements?model=${encodeURIComponent(name)}`).then((r) => r.json()),
+    loader.loadAsync(entry.glb),
+  ]);
+  if (S.glbUrl !== entry.glb) return;            // a newer load has started
+  if (S.root) scene.remove(S.root);
+  S.map = map; S.root = gltf.scene; S.meshes = []; S.details = {};
+  S.root.traverse((o) => {
+    if (o.isMesh) { o.userData.info = infoOf(o); o.userData.base = o.material; S.meshes.push(o); }
+  });
+  scene.add(S.root);
+  // Hidden elements and the selection follow the element tag across models (same id = same element), so switching
+  // between the main model and a proposal shows the same view. Hidden tags missing here stay hidden for the next model.
+  const known = new Set(Object.values(map).map((v) => v.tag));
+  const before = S.selected.size;
+  for (const t of [...S.selected]) if (!known.has(t)) S.selected.delete(t);
+  if (S.selected.size !== before || (S.selected.size && S.postedModel !== name)) postSelection();
+  renderStoreys(entry.etager || {});
+  applyStyles();
+  renderStatus();
+  updateButtons();
+  if (S.review) { if (S.review.model === name) enterReview(); else exitReview(); }
+  if (!S.fitted) fit();
+  else S.size = new THREE.Box3().setFromObject(S.root).getSize(new THREE.Vector3()).length();   // only the first model is fitted; after that the camera stays put (F / "Vis hele" refits)
+  renderSelection();
+}
+
+function fit(objects) {
+  const box = new THREE.Box3();
+  for (const o of objects || [S.root]) if (o) box.expandByObject(o);
+  if (box.isEmpty()) return;
+  const size = box.getSize(new THREE.Vector3()).length(), center = box.getCenter(new THREE.Vector3());
+  S.size = size;
+  controls.target.copy(center);
+  camera.position.copy(center).add(new THREE.Vector3(0.7, 0.55, 0.9).multiplyScalar(size * 0.9));
+  camera.near = size / 500; camera.far = size * 20; camera.updateProjectionMatrix();
+  S.fitted = true;
+}
+
+function renderStoreys(etager) {
+  const box = $("storeys"); box.innerHTML = "";
+  for (const [id, e] of Object.entries(etager).sort((a, b) => a[1].kote - b[1].kote)) {
+    const l = document.createElement("label");
+    const c = document.createElement("input"); c.type = "checkbox"; c.checked = !S.hiddenStoreys.has(id);
+    c.onchange = () => record(() => { c.checked ? S.hiddenStoreys.delete(id) : S.hiddenStoreys.add(id); });
+    l.append(c, ` ${e.navn} (${id}, kote ${e.kote})`); box.append(l);
+  }
+}
+
+function renderModels(models) {
+  const sel = $("model"), current = S.model;
+  sel.innerHTML = "";
+  for (const m of models) {
+    const o = document.createElement("option");
+    o.value = m.navn;
+    o.textContent = (m.navn === "hovedmodel" ? "Hovedmodel" : `Forslag: ${m.navn}`) + (m.status !== "ok" ? " ⚠" : "");
+    sel.append(o);
+  }
+  sel.value = models.some((m) => m.navn === current) ? current : (models[0] || {}).navn;
+}
+
+function renderStatus() {
+  const m = S.models.find((x) => x.navn === S.model);
+  const st = $("status");
+  if (!m) { st.textContent = "Ingen model"; return; }
+  const bad = m.status !== "ok";
+  st.className = bad ? "bad" : "";
+  st.textContent = m.status === "fejl" ? `${m.fil}: kunne ikke bygges – viser sidste gode version`
+    : m.status === "byggefejl" ? `${m.fil} · bygget ${m.bygget} med ${m.fejl.length} byggefejl` : `${m.fil} · bygget ${m.bygget}`;
+  $("errwrap").hidden = !bad;
+  $("errors").textContent = (m.fejl || []).join("\n");
+}
+
+// ------------------------------------------------------------ selection
+async function detail(tag) {
+  if (!S.details[tag]) {
+    S.details[tag] = fetch(`/api/element?model=${encodeURIComponent(S.model)}&tag=${encodeURIComponent(tag)}`)
+      .then((r) => r.json());
+  }
+  return S.details[tag];
+}
+
+const esc = (s) => String(s ?? "").replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+const cls = (k) => String(k || "").replace(/^Ifc/, "");
+
+async function renderSelection() {
+  const tags = [...S.selected];
+  const box = $("sel");
+  if (!tags.length) {
+    box.innerHTML = '<p class="muted">Klik på et element i modellen.</p>';
+    $("ref").value = "";
+    return;
+  }
+  const items = await Promise.all(tags.map(detail));
+  box.innerHTML = items.map((d) => {
+    const q = d.maengder || {};
+    const qty = ["Length", "Width", "Height", "NetSideArea", "NetVolume"].filter((k) => q[k] !== undefined)
+      .map((k) => `${k} ${q[k]}`).join(" · ");
+    return `<div class="el"><b>${esc(d.tag)}</b> <span class="meta">${esc(cls(d.klasse))} · etage ${esc(d.etage)} · ${esc(d.status || "")}</span>
+      <div class="meta">${d.id ? `spec-element <b>${esc(d.id)}</b> i ${esc(d.sektion)}` : "intet spec-element (genereret)"}</div>
+      ${qty ? `<div class="meta">${esc(qty)}</div>` : ""}
+      ${d.spec ? `<pre>${esc(d.spec)}</pre>` : ""}</div>`;
+  }).join("");
+  $("ref").value = refText(items);
+}
+
+function refText(items) {
+  if (!items.length) return "";
+  const label = S.model === "hovedmodel" ? "hovedmodellen" : `forslaget ${S.model}`;
+  return `Valgt i BIM-visningen (${label}): ` + items.map((d) =>
+    `${d.tag} (${cls(d.klasse)}, etage ${d.etage}${d.id && d.id !== d.tag ? `, spec-element ${d.id}` : ""})`).join("; ");
+}
+
+let postTimer = null;
+function postSelection() {
+  clearTimeout(postTimer);
+  postTimer = setTimeout(() => {
+    S.postedModel = S.model;
+    fetch("/api/selection", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model: S.model, tags: [...S.selected] }) });
+  }, 150);
+}
+function selectionChanged() { applyStyles(); renderSelection(); postSelection(); }
+
+const ray = new THREE.Raycaster(), ptr = new THREE.Vector2();
+let down = null;
+renderer.domElement.addEventListener("pointerdown", (e) => { down = [e.clientX, e.clientY]; document.activeElement?.blur(); });
+// Selection: a click selects one element (click it again: deselect; empty space: clear). Hold Ctrl (or Shift / Cmd)
+// to add or remove elements; let go and the next click is a single selection again. On macOS a Ctrl-click never
+// becomes a 'click' (Chrome treats it as a right-click), so modified clicks are taken on pointerup instead.
+function selectAt(e) {
+  if (!down || e.button !== 0 || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4) return;
+  const r = renderer.domElement.getBoundingClientRect();
+  ptr.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+  ray.setFromCamera(ptr, camera);
+  const ghost = ghostOn();
+  const hits = ray.intersectObjects(S.meshes.filter((m) => m.visible), false).filter((h) => h.object.userData.info);
+  const hit = (ghost && hits.find((h) => solid(h.object.userData.info))) || hits[0];
+  const tag = hit && hit.object.userData.info.tag;
+  const multi = e.ctrlKey || e.shiftKey || e.metaKey;
+  const undoLen = undo.length;
+  record(() => {
+    if (multi) { if (tag) S.selected.has(tag) ? S.selected.delete(tag) : S.selected.add(tag); }
+    else {
+      const only = S.selected.size === 1 && S.selected.has(tag);
+      S.selected.clear();
+      if (tag && !only) S.selected.add(tag);
+    }
+  });
+  S.lastClick = { time: performance.now(), changed: undo.length > undoLen };
+}
+const modified = (e) => e.ctrlKey || e.shiftKey || e.metaKey;
+renderer.domElement.addEventListener("pointerup", (e) => { if (modified(e)) selectAt(e); });
+renderer.domElement.addEventListener("click", (e) => { if (!modified(e) && e.detail <= 1) selectAt(e); });
+renderer.domElement.addEventListener("contextmenu", (e) => e.preventDefault());   // Ctrl-click / right-drag: no menu
+
+// Double-click: orbit around the point under the cursor (with the view direction kept).
+renderer.domElement.addEventListener("dblclick", (e) => {
+  // A double-click only moves the orbit point: take back the selection change made by its first click.
+  if (S.lastClick && performance.now() - S.lastClick.time < 800 && S.lastClick.changed && undo.length) {
+    setView(undo.pop()); refreshView();
+  }
+  S.lastClick = null;
+  const r = renderer.domElement.getBoundingClientRect();
+  ptr.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+  ray.setFromCamera(ptr, camera);
+  const hit = ray.intersectObjects(S.meshes.filter((m) => m.visible && m.material !== m.userData.ghostMat), false)[0];
+  if (!hit) return;
+  camera.position.add(hit.point.clone().sub(controls.target));
+  controls.target.copy(hit.point);
+});
+
+// Arrow keys: move the view sideways (left/right) and up/down on the screen; Shift = bigger steps;
+// Alt/Option + up/down = forwards/backwards. Camera and orbit point move together, so the angle stays.
+function nudge(key, big, depth) {
+  const dist = camera.position.distanceTo(controls.target);
+  const step = dist * (big ? 0.15 : 0.04);
+  const right = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0);
+  const up = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 1);
+  const fwd = new THREE.Vector3().subVectors(controls.target, camera.position).normalize();
+  const [dir, sign] = { ArrowLeft: [right, -1], ArrowRight: [right, 1], ArrowUp: [depth ? fwd : up, 1],
+                        ArrowDown: [depth ? fwd : up, -1] }[key] || [];
+  if (!dir) return;
+  const move = dir.clone().multiplyScalar(sign * step);
+  camera.position.add(move); controls.target.add(move);
+}
+
+// Wheel zoom (handled here instead of OrbitControls): the camera moves straight ahead along its view direction, so the
+// picture zooms around the centre of the view, whatever the cursor points at. The step is a share of the distance to the orbit point, but never below 1 % of the
+// model's size, and the orbit point is pushed ahead when the camera gets close to it – so zoom never stalls.
+// Shift = fast. Trackpads send many small deltas, so the step follows the delta. macOS turns Shift+wheel into deltaX.
+controls.enableZoom = false;
+view.addEventListener("wheel", (e) => {
+  e.preventDefault();
+  const delta = e.deltaY || e.deltaX;
+  if (!delta || !S.root) return;
+  const dist = camera.position.distanceTo(controls.target);
+  const size = S.size || dist;
+  const amount = Math.min(Math.abs(delta) / (e.deltaMode === 1 ? 3 : 100), 1.5) * (e.ctrlKey ? 2 : 1);
+  const step = Math.max(dist * (e.shiftKey ? 0.35 : 0.15), size * 0.01) * amount * (delta < 0 ? 1 : -1);
+  const move = camera.getWorldDirection(new THREE.Vector3()).multiplyScalar(step);
+  camera.position.add(move);
+  const minDist = size * 0.03;
+  if (camera.position.distanceTo(controls.target) < minDist ||
+      new THREE.Vector3().subVectors(controls.target, camera.position).dot(camera.getWorldDirection(new THREE.Vector3())) < minDist) {
+    controls.target.copy(camera.position).add(camera.getWorldDirection(new THREE.Vector3()).multiplyScalar(minDist * 3));
+  }
+  scheduleSave();
+}, { capture: true, passive: false });
+
+function hideSelected() { record(() => { for (const t of S.selected) S.hidden.add(t); S.selected.clear(); }); }
+function showAll() { record(() => { S.hidden.clear(); S.hiddenStoreys.clear(); }); }
+
+// Undo/redo of view actions (Ctrl/Cmd+Z, Shift+Ctrl/Cmd+Z or Ctrl+Y): hide, show all, storeys, highlight and
+// selection. Only the view – the model files are never changed from here. Camera moves are not recorded.
+const undo = [], redo = [];
+const snap = () => JSON.stringify({ hidden: [...S.hidden], storeys: [...S.hiddenStoreys], selected: [...S.selected],
+                                     ghost: $("ghost").checked });
+function setView(json) {
+  const v = JSON.parse(json);
+  S.hidden = new Set(v.hidden); S.hiddenStoreys = new Set(v.storeys);
+  S.selected = new Set(v.selected.filter((t) => !S.hidden.has(t)));   // a hidden element is never selected
+  $("ghost").checked = v.ghost;
+}
+function refreshView() {
+  renderStoreys((S.models.find((m) => m.navn === S.model) || {}).etager || {});
+  selectionChanged();
+}
+function record(fn) {
+  const before = snap();
+  fn();
+  if (snap() !== before) { undo.push(before); if (undo.length > 200) undo.shift(); redo.length = 0; }
+  refreshView();
+}
+function step(from, to) {
+  if (!from.length) return;
+  to.push(snap()); setView(from.pop()); refreshView();
+}
+window.addEventListener("keydown", (e) => {
+  if (e.target.tagName === "TEXTAREA" || e.target.tagName === "INPUT") return;
+  const mod = e.ctrlKey || e.metaKey;
+  if (mod && e.key.toLowerCase() === "z") { e.preventDefault(); e.shiftKey ? step(redo, undo) : step(undo, redo); return; }
+  if (mod && e.key.toLowerCase() === "y") { e.preventDefault(); step(redo, undo); return; }
+  // Ctrl+C and Cmd+C copy the reference for the chat (on macOS Ctrl+C is no system copy, so no 'copy' event comes).
+  if (mod && e.key.toLowerCase() === "c" && !String(window.getSelection() || "").trim()) { e.preventDefault(); copyRef(); return; }
+  // Ctrl+H hides the selection, Ctrl+Shift+H shows everything (not Cmd+H, which hides the app on macOS).
+  if (e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "h") { e.preventDefault(); e.shiftKey ? showAll() : hideSelected(); return; }
+  if (mod || e.altKey && !e.key.startsWith("Arrow")) return;
+  if (e.key === "Escape") record(() => S.selected.clear());
+  if (e.key.toLowerCase() === "r" && !e.shiftKey) { S.review ? exitReview() : enterReview(); }
+  if (e.key.toLowerCase() === "h") e.shiftKey ? showAll() : hideSelected();
+  if (e.key.toLowerCase() === "f") fit();
+  if (e.key.toLowerCase() === "g") record(() => { $("ghost").checked = !$("ghost").checked; });
+  if (e.key.startsWith("Arrow")) { e.preventDefault(); nudge(e.key, e.shiftKey, e.altKey); }
+});
+$("hide").onclick = hideSelected;
+$("showall").onclick = showAll;
+$("fit").onclick = () => fit();
+$("ghost").onchange = () => { $("ghost").checked = !$("ghost").checked; record(() => { $("ghost").checked = !$("ghost").checked; }); };
+$("review").onclick = () => (S.review ? exitReview() : enterReview());
+$("approve").onclick = approve;
+$("clear").onclick = () => record(() => S.selected.clear());
+// Ctrl/Cmd+C (or Edit > Copy) copies the reference for the chat, unless text on the page is selected.
+document.addEventListener("copy", (e) => {
+  const text = $("ref").value;
+  if (!text || String(window.getSelection() || "").trim() || document.activeElement === $("ref")) return;
+  e.preventDefault();
+  e.clipboardData.setData("text/plain", text);
+  $("copy").textContent = "Kopieret ✓";
+  setTimeout(() => { $("copy").textContent = "Kopiér"; }, 1200);
+});
+async function copyRef() {
+  // Built from the selection itself, so a copy right after a click doesn't wait for the panel to fill in.
+  const text = refText(await Promise.all([...S.selected].map(detail)));
+  if (!text) { flashCopy("Intet valgt"); return; }
+  await writeClipboard(text);
+  flashCopy("Kopieret ✓");
+}
+async function writeClipboard(text) {
+  try { await navigator.clipboard.writeText(text); }
+  catch {                                            // fallback without the async clipboard API
+    const t = document.createElement("textarea"); t.value = text; t.style.position = "fixed"; t.style.opacity = "0";
+    document.body.append(t); t.select(); document.execCommand("copy"); t.remove();
+  }
+}
+// Copy icons on the message and error boxes.
+const COPY_SVG = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"'
+  + ' stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/>'
+  + '<path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
+const DONE_SVG = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5"'
+  + ' stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>';
+for (const b of document.querySelectorAll(".copyicon")) {
+  b.innerHTML = COPY_SVG;
+  b.onclick = async () => {
+    await writeClipboard($(b.dataset.copy).textContent);
+    b.innerHTML = DONE_SVG; b.classList.add("done");
+    setTimeout(() => { b.innerHTML = COPY_SVG; b.classList.remove("done"); }, 1200);
+  };
+}
+function flashCopy(label) {
+  $("copy").textContent = label;
+  setTimeout(() => { $("copy").textContent = "Kopiér"; }, 1200);
+}
+$("copy").onclick = copyRef;
+$("model").onchange = (e) => loadModel(e.target.value);
+
+// ------------------------------------------------------------ saved view and hot reload
+// The view (camera, model, hidden elements and storeys, selection, highlight) is saved in localStorage per case, so it
+// survives a refresh, a hot reload and a new tab. It is saved shortly after every change and when the page closes.
+// Model changes are loaded in place; when the viewer page itself changes, the page reloads and restores the view.
+let viewKey = null, saveTimer = null;
+function saveView() {
+  if (!viewKey) return;
+  localStorage.setItem(viewKey, JSON.stringify({ model: S.model, cam: camera.position.toArray(), target: controls.target.toArray(),
+    hidden: [...S.hidden], storeys: [...S.hiddenStoreys], selected: [...S.selected], ghost: $("ghost").checked }));
+}
+function scheduleSave() { clearTimeout(saveTimer); saveTimer = setTimeout(saveView, 300); }
+function restoreView(caseId) {
+  viewKey = `bim-visning:${caseId || "standard"}`;
+  let v; try { v = JSON.parse(localStorage.getItem(viewKey) || "null"); } catch { v = null; }
+  if (!v) return;
+  S.hidden = new Set(v.hidden || []); S.hiddenStoreys = new Set(v.storeys || []);
+  S.selected = new Set((v.selected || []).filter((t) => !S.hidden.has(t)));
+  $("ghost").checked = !!v.ghost;
+  if (v.cam && v.target) { camera.position.fromArray(v.cam); controls.target.fromArray(v.target); S.fitted = true; }
+  S.wanted = v.model;
+}
+controls.addEventListener("change", scheduleSave);
+window.addEventListener("beforeunload", saveView);
+document.addEventListener("visibilitychange", () => { if (document.hidden) saveView(); });
+let pageVersion = null;
+
+// ------------------------------------------------------------ live updates
+function onSummary(data) {
+  if (pageVersion && data.side && data.side !== pageVersion) { saveView(); location.reload(); return; }
+  if (!viewKey) restoreView(data.sag);
+  pageVersion = pageVersion || data.side;
+  S.models = data.modeller || [];
+  renderModels(S.models);
+  if (S.wanted && S.models.some((m) => m.navn === S.wanted)) { $("model").value = S.wanted; }
+  S.wanted = null;
+  const name = $("model").value;
+  const entry = S.models.find((m) => m.navn === name);
+  if (entry && entry.glb && (name !== S.model || entry.glb !== S.glbUrl)) loadModel(name);
+  else if (entry) { S.changed = new Set(entry.aendret || []); applyStyles(); }
+  renderStatus();
+}
+const es = new EventSource("/api/events");
+es.onmessage = (ev) => onSummary(JSON.parse(ev.data));
+es.onerror = () => { $("status").textContent = "Forbindelsen til bim.py serve er afbrudt – genforbinder …"; $("status").className = "bad"; };
+fetch("/api/models").then((r) => r.json()).then(onSummary);
+</script>
+</body>
+</html>

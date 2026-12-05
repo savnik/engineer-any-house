@@ -13,7 +13,7 @@ import sys
 
 ALLOWED = {
     "bim-comparer": {"compare", "grid", "lines", "draw", "show", "find", "info", "scale", "measure", "decode", "check"},
-    "bim-lookup": {"info", "find", "show", "measure"},
+    "bim-lookup": {"info", "find", "show", "measure", "selection"},
 }
 REPLY = {
     "bim-comparer": "Du retter aldrig selv – beskriv afvigelsen i dit svar.",
