@@ -123,3 +123,16 @@ def test_deleting_the_last_element_of_a_section_leaves_an_empty_list(tmp_path):
     f = _proposal(h, "slet", "slet: [K-S1]\n")
     assert merge(f) == 0
     assert yaml.safe_load(h.read_text(encoding="utf-8"))["soejler"] == []
+
+
+def test_compact_block_sequence_under_a_key_is_replaced_whole():
+    """'key:' with its '- item' lines at the key's own indentation (compact YAML style) is one block."""
+    from bimlib.merge import _write_text
+    text = ("vvs:\n  rum:\n    v:\n      A:\n        boejler:\n        - [R1, 30, D]\n        - [R2, 119, A]\n"
+            "        skruer: [75, 165]\n      B:\n        boejler:\n        - [R3, 40, V]\n        skruer: [83]\n")
+    old = yaml.safe_load(text)
+    new = yaml.safe_load(text)
+    new["vvs"]["rum"]["v"]["A"]["boejler"] = [["R1", 15, "PEX"], ["R2", 44, "PEX"], ["R9", 100, "D"]]
+    out = _write_text(text, old, new)
+    assert yaml.safe_load(out) == new
+    assert "- [R3, 40, V]" in out   # the untouched element keeps its text

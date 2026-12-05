@@ -109,12 +109,16 @@ def _blocks(lines, start, end, is_list: bool, indent: int = 2):
     ('- ' or 'key:') plus continuation lines with deeper indentation. Blank lines and comments inside
     an element belong to it; blank lines and comments just before the next element do not."""
     pattern = re.compile(" " * indent + (r"- " if is_list else r"[^\s#-][^:]*:"))
+    # In a mapping, a block sequence may sit at the same indentation as its key (compact style:
+    # 'key:' followed by '- item' lines at the key's own indentation) – those lines belong to the key.
+    same_indent_item = re.compile(" " * indent + r"-(\s|$)") if not is_list else None
     out, i = [], start + 1
     while i < end:
         if pattern.match(lines[i]):
             j = i + 1
             while j < end and (not lines[j].strip() or lines[j].lstrip().startswith("#")
-                                or len(lines[j]) - len(lines[j].lstrip()) > indent):
+                                or len(lines[j]) - len(lines[j].lstrip()) > indent
+                                or (same_indent_item and same_indent_item.match(lines[j]))):
                 j += 1
             while j > i + 1 and (not lines[j - 1].strip() or lines[j - 1].lstrip().startswith("#")):
                 j -= 1

@@ -20,10 +20,24 @@
   #approve:hover { background:#116b33; }
   #approve.confirm { background:#b45309; border-color:#92400e; }
   #approve:disabled, #review:disabled { opacity:.4; cursor:not-allowed; }
+  #diffwrap > summary { cursor:pointer; list-style:none; }
+  #diffwrap > summary::-webkit-details-marker { display:none; }
+  #diffwrap > summary h2 { display:inline; }
+  #diffwrap > summary h2::before { content:"▸ "; }
+  #diffwrap[open] > summary h2::before { content:"▾ "; }
+  #diffwrap { margin-bottom:6px; }
+  #diff details > summary { cursor:pointer; }
   #diff .grp { margin:6px 0 2px; font-weight:600; }
   #diff .grp span { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:6px; vertical-align:middle; }
   #diff a { display:block; color:var(--ink); text-decoration:none; padding:1px 4px; border-radius:4px; cursor:pointer; }
   #diff a:hover { background:#f0f0ec; }
+  .copybox { position:relative; }
+  .copyicon { position:absolute; top:4px; right:4px; width:26px; height:26px; padding:4px; border:1px solid var(--line);
+              border-radius:6px; background:#ffffffd9; cursor:pointer; color:var(--muted); line-height:0; }
+  .copyicon:hover { color:var(--ink); border-color:#999; }
+  .copyicon.done { color:#15803d; border-color:#15803d; }
+  #errors { padding-right:34px; }
+  #msg { padding-right:36px !important; }
   #msg { white-space:pre-wrap; font-size:12px; padding:8px; border-radius:6px; margin-bottom:8px; }
   #msg.ok { background:#dcfce7; color:#14532d; } #msg.bad { background:#ffedd5; color:#7c2d12; }
   #view { position:relative; overflow:hidden; }
@@ -66,8 +80,8 @@
   </header>
   <div id="view"><div id="hint">Klik: vælg (klik igen: fravælg) · Ctrl-klik (eller Shift): flere · Piletaster: flyt (Alt+↑↓: frem/tilbage, Shift: hurtigt) · Dobbeltklik: drej om punktet · Hjul: zoom i kameraets retning (Shift: hurtigt) · Esc: ryd · Ctrl/⌘+Z: fortryd (Shift: gentag) · Ctrl/⌘+C: kopiér til chatten · H / Ctrl+H: skjul valgte (Shift: vis alle) · G: fremhæv · R: review · F: vis hele · træk: drej · højreklik-træk: flyt</div></div>
   <aside>
-    <div id="msg" hidden></div>
-    <div id="diffwrap" hidden><h2>Ændringer mod hovedmodellen</h2><div id="diff"></div></div>
+    <div class="copybox"><div id="msg" hidden></div><button class="copyicon" data-copy="msg" title="Kopiér beskeden" hidden></button></div>
+    <details id="diffwrap" hidden><summary><h2 id="diffhead">Ændringer mod hovedmodellen</h2></summary><div id="diff"></div></details>
     <h2>Valgt</h2>
     <div id="sel"><p class="muted">Klik på et element i modellen.</p></div>
     <h2>Til chatten</h2>
@@ -76,7 +90,7 @@
     <p class="muted">Valget gemmes også i <code>bim/selection.json</code>. Skriv fx „gør den valgte væg 150 mm tyk“ i en chat – Claude læser valget med <code>bim.py selection</code>.</p>
     <h2>Etager</h2>
     <div id="storeys"></div>
-    <div id="errwrap" hidden><h2>Fejl</h2><div id="errors"></div></div>
+    <div id="errwrap" hidden><h2>Fejl</h2><div class="copybox"><div id="errors"></div><button class="copyicon" data-copy="errors" title="Kopiér fejlene"></button></div></div>
   </aside>
 </div>
 <script type="module">
@@ -169,6 +183,7 @@ async function enterReview() {
     loader.loadAsync(main.glb),
   ]);
   if (diff.fejl) { showMsg(diff.fejl, false); return; }
+  const keepOpen = !!(S.review && S.review.model === name && $("diffwrap").open);
   exitReview(true);
   const kind = {};
   for (const k of ["ny", "aendret", "nedrives"]) for (const e of diff[k]) kind[e.tag] = k;
@@ -186,6 +201,7 @@ async function enterReview() {
   scene.add(gltf.scene);
   S.review = { model: name, diff, kind, root: gltf.scene, meshes };
   $("review").classList.add("on");
+  $("diffwrap").open = keepOpen;   // folded when Review starts; stays as it was on a live update
   renderDiff();
   applyStyles();
 }
@@ -202,16 +218,22 @@ function renderDiff() {
   const d = S.review.diff, box = $("diff");
   const total = d.ny.length + d.aendret.length + d.nedrives.length + d.fjernet.length;
   box.innerHTML = total ? "" : '<p class="muted">Forslaget ændrer ingen elementer.</p>';
+  // Folded by default: the heading shows the counts; click it (or a group) to see the elements.
+  const counts = ["ny", "aendret", "nedrives", "fjernet"].filter((k) => d[k].length)
+    .map((k) => `${d[k].length} ${DIFF_LABEL[k][0].toLowerCase()}`).join(", ");
+  $("diffhead").textContent = `Ændringer mod hovedmodellen${counts ? ` (${counts})` : ""}`;
   for (const k of ["ny", "aendret", "nedrives", "fjernet"]) {
     if (!d[k].length) continue;
     const [label, color] = DIFF_LABEL[k];
-    box.insertAdjacentHTML("beforeend", `<div class="grp"><span style="background:${color}"></span>${label} (${d[k].length})</div>`);
+    const grp = document.createElement("details");
+    grp.innerHTML = `<summary class="grp"><span style="background:${color}"></span>${label} (${d[k].length})</summary>`;
     for (const e of d[k]) {
       const a = document.createElement("a");
       a.textContent = `${e.tag} · ${cls(e.klasse)} · etage ${e.etage}`;
       a.onclick = () => focusTag(e.tag, k === "fjernet");
-      box.append(a);
+      grp.append(a);
     }
+    box.append(grp);
   }
   box.insertAdjacentHTML("beforeend", `<p class="muted">${d.uaendret} uændrede elementer er gennemsigtige.</p>`);
   $("diffwrap").hidden = false;
@@ -231,8 +253,9 @@ function focusTag(tag, fromMain) {
 }
 
 function showMsg(text, ok) {
-  const m = $("msg"); m.hidden = false; m.className = ok ? "ok" : "bad"; m.textContent = text;
-  if (ok) setTimeout(() => { m.hidden = true; }, 6000);
+  const m = $("msg"), icon = document.querySelector('[data-copy="msg"]');
+  m.hidden = false; icon.hidden = false; m.className = ok ? "ok" : "bad"; m.textContent = text;
+  if (ok) setTimeout(() => { m.hidden = true; icon.hidden = true; }, 6000);
 }
 
 function updateButtons() {
@@ -553,12 +576,29 @@ async function copyRef() {
   // Built from the selection itself, so a copy right after a click doesn't wait for the panel to fill in.
   const text = refText(await Promise.all([...S.selected].map(detail)));
   if (!text) { flashCopy("Intet valgt"); return; }
+  await writeClipboard(text);
+  flashCopy("Kopieret ✓");
+}
+async function writeClipboard(text) {
   try { await navigator.clipboard.writeText(text); }
   catch {                                            // fallback without the async clipboard API
     const t = document.createElement("textarea"); t.value = text; t.style.position = "fixed"; t.style.opacity = "0";
     document.body.append(t); t.select(); document.execCommand("copy"); t.remove();
   }
-  flashCopy("Kopieret ✓");
+}
+// Copy icons on the message and error boxes.
+const COPY_SVG = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"'
+  + ' stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/>'
+  + '<path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
+const DONE_SVG = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5"'
+  + ' stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>';
+for (const b of document.querySelectorAll(".copyicon")) {
+  b.innerHTML = COPY_SVG;
+  b.onclick = async () => {
+    await writeClipboard($(b.dataset.copy).textContent);
+    b.innerHTML = DONE_SVG; b.classList.add("done");
+    setTimeout(() => { b.innerHTML = COPY_SVG; b.classList.remove("done"); }, 1200);
+  };
 }
 function flashCopy(label) {
   $("copy").textContent = label;
