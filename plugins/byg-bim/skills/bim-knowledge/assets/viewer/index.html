@@ -259,7 +259,15 @@ async function approve() {
                                             body: JSON.stringify({ model: name }) }).then((x) => x.json());
     if (r.ok) { exitReview(); showMsg(`${name} er godkendt og flettet ind i hovedmodellen.\n\n${r.tekst}`, true); }
     else showMsg(r.fejl || `${name} blev ikke flettet:\n\n${r.tekst}`, false);
-  } catch (err) { showMsg(`Godkendelsen fejlede: ${err}`, false); }
+  } catch (err) {
+    // No answer (the server was stopped or restarted mid-way): tell what happened to the proposal.
+    await new Promise((res) => setTimeout(res, 1500));
+    const now = await fetch("/api/models").then((x) => x.json()).catch(() => null);
+    const still = now && now.modeller.some((m) => m.navn === name);
+    showMsg(!now ? `Ingen forbindelse til bim.py serve (${err.message}). Start den igen – ${name} er ikke bekræftet flettet.`
+      : still ? `Godkendelsen blev afbrudt, og ${name} er IKKE flettet ind. Prøv igen.`
+      : `Forbindelsen blev afbrudt, men ${name} er flettet ind i hovedmodellen.`, !now || still ? false : true);
+  }
   btn.textContent = "Approve"; updateButtons();
 }
 

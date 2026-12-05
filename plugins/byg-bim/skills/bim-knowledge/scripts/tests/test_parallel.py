@@ -6,6 +6,7 @@ import shutil
 import struct
 import sys
 import threading
+import urllib.error
 import urllib.request
 
 import pytest
@@ -279,3 +280,29 @@ def test_only_the_viewer_page_may_post():
     assert _same_origin({"Host": "127.0.0.1:8765", "Origin": "http://127.0.0.1:8765"})
     assert not _same_origin({"Host": "127.0.0.1:8765", "Origin": "https://example.com"})
     assert not _same_origin({"Host": "127.0.0.1:8765", "Origin": "http://127.0.0.1:9999"})
+
+
+def test_post_errors_are_answered_not_dropped(viewer, monkeypatch):
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _handler(viewer))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+
+    def post(path, body):
+        req = urllib.request.Request(base + path, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+        try:
+            return urllib.request.urlopen(req).status, None
+        except urllib.error.HTTPError as e:
+            return e.code, json.load(e)
+
+    try:
+        assert post("/api/ukendt", {"x": "y" * 5000})[0] == 404
+        monkeypatch.setattr(viewer, "approve", lambda model: (_ for _ in ()).throw(RuntimeError("boom")))
+        code, body = post("/api/approve", {"model": "chat-a"})
+        assert code == 500 and "boom" in body["fejl"] and body["ok"] is False
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_code_version_follows_the_server_code(viewer):
+    assert viewer.code_version() == viewer.code_version() and len(viewer.code_version()) == 16

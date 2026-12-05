@@ -11,6 +11,7 @@ import datetime as dt
 import hashlib
 import http.server
 import json
+import os
 import pathlib
 import sys
 import threading
@@ -90,6 +91,11 @@ class Viewer:
     def _page_version() -> str:
         """Changes when the viewer page changes, so open browsers reload it (hot reload)."""
         return _sha(VIEWER_HTML)
+
+    @staticmethod
+    def code_version() -> str:
+        """Changes when the server's own Python code changes (bimlib/*.py)."""
+        return _sha(*sorted(pathlib.Path(__file__).resolve().parent.glob("*.py")))
 
     def check_page(self) -> bool:
         v = self._page_version()
@@ -250,9 +256,13 @@ class Viewer:
         return data
 
     # ---------------------------------------------------------------- watcher
-    def watch(self, stop: threading.Event):
+    def watch(self, stop: threading.Event, on_code_change=None):
+        code = self.code_version()
         while not stop.is_set():
             try:
+                if on_code_change and self.code_version() != code:
+                    on_code_change()
+                    return
                 self.check_page()
                 self.refresh()
             except Exception:
@@ -319,21 +329,28 @@ def _handler(viewer: Viewer):
             return self._json({"fejl": "ikke fundet"}, 404)
 
         def do_POST(self):
+            # Read the body before any answer: a socket closed with unread data is reset, and the browser then only
+            # says "Failed to fetch".
+            n = int(self.headers.get("Content-Length") or 0)
+            if n > 1_000_000:
+                self.close_connection = True
+                return self._json({"fejl": "for stor"}, 413)
+            raw = self.rfile.read(n) if n else b""
             path = urllib.parse.urlparse(self.path).path
             if path not in ("/api/selection", "/api/approve"):
                 return self._json({"fejl": "ikke fundet"}, 404)
             if not _same_origin(self.headers):
                 return self._json({"fejl": "kun fra visningen selv"}, 403)
-            n = int(self.headers.get("Content-Length") or 0)
-            if n > 1_000_000:
-                return self._json({"fejl": "for stor"}, 413)
             try:
-                body = json.loads(self.rfile.read(n) or b"{}")
+                body = json.loads(raw or b"{}")
                 if path == "/api/approve":
                     return self._json(viewer.approve(str(body.get("model") or "")))
                 return self._json(viewer.select(str(body.get("model") or ""), [str(t) for t in body.get("tags") or []]))
             except (ValueError, TypeError) as e:
                 return self._json({"fejl": str(e)}, 400)
+            except Exception as e:  # never drop the connection: the page shows the error instead
+                traceback.print_exc()
+                return self._json({"ok": False, "fejl": f"Uventet fejl i bim.py serve: {type(e).__name__}: {e}"}, 500)
 
         def _events(self):
             self.send_response(200)
@@ -372,12 +389,20 @@ def serve(bim_dir: pathlib.Path, port: int = 8765, open_browser: bool = True) ->
     server = http.server.ThreadingHTTPServer(("127.0.0.1", port), _handler(viewer))
     server.daemon_threads = True
     stop = threading.Event()
-    threading.Thread(target=viewer.watch, args=(stop,), daemon=True).start()
+    def restart():
+        # The server's code changed (a new version of the plugin or the branch): start again with the same arguments,
+        # so the page and the server never disagree. Open pages reconnect by themselves.
+        print("[serve] koden er ændret – genstarter")
+        server.server_close()
+        os.environ["BYG_BIM_SERVE_RESTART"] = "1"   # the browser is open already
+        os.execv(sys.executable, [sys.executable, *sys.argv])
+
+    threading.Thread(target=viewer.watch, args=(stop, restart), daemon=True).start()
     url = f"http://127.0.0.1:{server.server_address[1]}/"
     print(f"VISNING {url}  ({bim_dir})")
     print("  Klik vælger et element (shift-klik: flere); valget står i selection.json – se det med 'bim.py selection'.")
     print("  Stop med Ctrl+C.")
-    if open_browser:
+    if open_browser and not os.environ.get("BYG_BIM_SERVE_RESTART"):
         import webbrowser
         threading.Timer(0.5, webbrowser.open, (url,)).start()
     try:
