@@ -27,6 +27,10 @@ Er `${CLAUDE_PLUGIN_ROOT}` ikke udfoldet, så find scriptet med Glob `**/bim-kno
 | `scale --cal "x1,y1,x2,y2=mm;…" [--measured …]` | Målestok fra kendte mål (X og Y hver for sig) | < 1 s |
 | `decode template` · `decode check <decoding.yaml>` | Skabelon med alle nøgler · kontrol af afkodningen: format, kalibrering (rest, skala mod målestok), hvert aflæst mål mod afstanden på tegningen, målkæders sum | < 1 s |
 | `propose <model.yaml> <navn>` · `merge <forslag.yaml> [--dry-run] [--note …]` | Ny forslagsfil oven på hovedmodellen · godkendt forslag ind i hovedmodellen (kun berørte elementer, historik, konfliktstop) | < 2 s |
+| `rebase <forslag.yaml> [--force]` | Flyt et forslag op på den nuværende hovedmodel, når en anden chat har flettet; stopper ved konflikt (samme element ændret begge steder) | < 1 s |
+| `apply <forslag.yaml> [--note …]` | **Hurtig rettelse:** rebase → byg → tjek → flet → byg hovedmodellen i ét kald. Fletter kun, hvis forslaget bygger uden fejl og `check` ikke giver nye fejl i forhold til hovedmodellen | 3–6 s |
+| `serve <sagsmappe>/bim [--port 8765]` | Lokal 3D-visning i browseren: genbygger og viser hovedmodel og forslag, så snart en chat ændrer dem; klik vælger elementer (shift-klik: flere) | kører, til Ctrl+C |
+| `selection <sagsmappe>/bim` | Det, brugeren har valgt i visningen: tag, klasse, etage og spec-elementet, som det står i filen nu | < 1 s |
 | `property-card <model.yaml> [--check] [--import <kort.md>]` | Ejendomskortet genereret fra hovedmodellens `fakta:` (`references/spec.md`, "Ejendomskort fra hovedmodellen") | < 1 s |
 | `build <model.yaml> [--out fil.ifc]` | Spec → IFC + `<navn>.byg.json`. SPEC-FEJL vises samlet med sti til feltet | < 1 s |
 | `check <fil.ifc> [--draw]` | Skema/EXPRESS, buildingSMART-regler, geometri, kollisioner, Status/materialer, kildefordeling, arealer mod BBR, IDS. Skriver `<navn>.check.md` | 1–3 s |
@@ -43,6 +47,7 @@ Udskrifterne er korte med vilje. Detaljer står i filerne – læs dem kun, når
 - **Tegningsimport** (PDF → afkodning → model → uafhængig sammenligning → rettelse, højst 3 runder): skill `drawing-import`. Hovedtråden orkestrerer; `bim-modeller` afkoder og bygger; `bim-comparer` sammenligner. Afkodningens format: `references/decoding.md`.
 - **Ny model uden tegninger** (opmåling, fotos, BBR): spec direkte efter `references/spec.md`.
 - **Ændringer i en eksisterende model:** altid som forslag oven på hovedmodellen – `propose` → byg/kontrol → `merge` efter godkendelse (`references/spec.md`, "Hovedmodel og forslag"). Hovedmodellen rettes aldrig direkte.
+- **Hurtige rettelser og parallelle chats:** se nedenfor.
 - **Renovering:** projektspec med `basis:` (`references/spec.md`, "Renovering") – også et forslag; den valgte variant flettes ind.
 - **Fremmed IFC:** kopi → `info`/`check` → ret efter `references/editing.md` → `diff` → `check`.
 
@@ -50,6 +55,7 @@ Udskrifterne er korte med vilje. Detaljer står i filerne – læs dem kun, når
 ```
 <sagsmappe>/bim/model.yaml                     hovedmodellen – eneste source of truth (ændres kun med `merge`)
 <sagsmappe>/bim/proposals/<navn>.yaml          forslag/varianter oven på hovedmodellen (her arbejdes der)
+<sagsmappe>/bim/selection.json                 det valgte i visningen (bim.py serve) – læses med `selection`
 <sagsmappe>/bim/history/                       versioner før/efter hver fletning, flettede forslag, merge-log.md
 <sagsmappe>/bim/sources/<K-id>/                sider som PNG, gitter, beskæringer og decoding.yaml
 <sagsmappe>/bim/out/<property-id>.ifc          genereret – aldrig håndredigeret (+ .byg.json, .check.md)
@@ -69,6 +75,17 @@ Udskrifterne er korte med vilje. Detaljer står i filerne – læs dem kun, når
 | `references/standards.md` | IFC/ISO, buildingSMART-regler, IDS, LOIN, danske forhold – status V/T | Krav, aflevering til fagfolk |
 | `references/checklists.md` | Før modellering, pr. etage, før aflevering, fremmed fil | KS og aflevering |
 | `references/lessons.md` | Verificerede faldgruber i værktøj og modellering | Altid – hurtigt skim |
+
+## Hurtige rettelser og parallelle chats
+Til små, entydige ændringer, som brugeren beder om direkte – typisk med et element valgt i visningen ("gør den valgte væg 150 mm", "flyt det valgte rør 200 mm mod nord"):
+1. `selection <sagsmappe>/bim` – hvad er valgt (spec-elementet står i udskriften; et tag som `K-YV.1` er segment 1 af spec-elementet `K-YV`).
+2. `propose <sagsmappe>/bim/model.yaml <kort navn>` – hver chat sit eget forslag, så flere chats kan arbejde på samme model samtidig.
+3. Skriv kun ændringen i forslaget, og kør `apply <forslaget>`. Visningen viser forslaget, mens du skriver, og hovedmodellen, når det er flettet.
+4. Fejler `apply`, så ret forslaget og kør det igen. Ved `KONFLIKT` har en anden chat ændret det samme element: læs elementet i hovedmodellen, ret forslaget, og kør `rebase --force` og derefter `apply`.
+
+Brug ikke den hurtige vej til ændringer, der indarbejder andre fags løsninger eller er beslutningsgrundlag (fx projektversioner til tilbud eller ansøgning), og ikke til tegningsimport. De går gennem `bim-modeller` og kontrollen (skill `drawing-import`, `references/spec.md`). Fletninger er serialiseret med en lås, så to chats aldrig overskriver hinanden.
+
+**Visningen:** `python3 "$BIM" serve <sagsmappe>/bim` åbner browseren på `http://127.0.0.1:8765/`. Den kan ligge ved siden af chatten – i Claude-appens forhåndsvisning eller i VS Code's *Simple Browser*. Valget gemmes i `bim/selection.json`, og knappen *Kopiér* giver en tekst, der kan sættes ind i en hvilken som helst chat. *Fremhæv valg og ændringer* (G) gør resten gennemsigtig, så indvendige ændringer i et forslag kan ses. Visningen henter three.js fra jsdelivr og kræver derfor net første gang.
 
 ## Visning hos brugeren
 Gratis viewere til Mac: **BIMcollab Zoom** (gratis tilstand) og **Open IFC Viewer** (ODA); desuden **Bonsai** i Blender og webviewere bygget på web-ifc (filen bliver lokalt i browseren). Ved aflevering til fagfolk: upload IFC-filen til **validate.buildingsmart.org** (gratis login) for den officielle kontrol.

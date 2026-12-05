@@ -10,13 +10,19 @@ and merged in only once the proposal is approved.
 Safety: the result is read back and must give exactly the same model as the proposal gave on top of the main model
 (what the review approved). If the main model has changed since the proposal was created, it is compared with the
 version the proposal was based on (history/), and the merge is stopped if the same elements changed in both places.
+
+Parallel chats: each chat works in its own proposal. Merges into one main model are serialised by a lock
+(history/.merge.lock), so two merges never read the same main model and overwrite each other. `rebase` moves a
+proposal onto the current main model when no element was changed in both places.
 """
+import contextlib
 import datetime
 import hashlib
 import os
 import pathlib
 import re
 import shutil
+import time
 
 import yaml
 
@@ -40,6 +46,48 @@ def _save_version(main: pathlib.Path) -> pathlib.Path:
     if not target.exists():
         shutil.copy2(main, target)
     return target
+
+
+LOCK_TIMEOUT = 120.0
+
+
+@contextlib.contextmanager
+def _locked(main: pathlib.Path, timeout: float = None):
+    """Exclusive lock on the main model's history/ while a merge or rebase reads and rewrites it. The OS releases it
+    if the process dies, so a crashed merge never leaves a stale lock behind."""
+    h = _history_dir(main)
+    h.mkdir(exist_ok=True)
+    fh = open(h / ".merge.lock", "a+")
+    deadline = time.monotonic() + (LOCK_TIMEOUT if timeout is None else timeout)
+    try:
+        while True:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    fh.seek(0)
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(f"{main.name} flettes af en anden proces (history/.merge.lock) – prøv igen om lidt")
+                time.sleep(0.1)
+        yield
+    finally:
+        fh.close()
+
+
+def _conflicts(main: pathlib.Path, prop: dict, old: dict):
+    """(conflicting ids, None) – or (None, reason) if the version the proposal was based on is missing from history/."""
+    sha_prop = str(prop.get("basis_sha256") or "")
+    if not sha_prop or sha_prop == _sha(main):
+        return set(), None
+    before = _history_dir(main) / f"{main.stem}.{sha_prop[:12]}.yaml"
+    if not before.exists():
+        return None, f"{main.name} er ændret siden forslaget, og versionen {sha_prop[:12]} findes ikke i history/."
+    return _changes(_read(before), old) & _touched(prop), None
 
 
 def _flow(v) -> str:
@@ -319,16 +367,37 @@ def create(main, name, note=None, out=None) -> int:
     return 0
 
 
-def merge(proposal, dry_run=False, force=False, note=None) -> int:
+def merge(proposal, dry_run=False, force=False, note=None, hint=True) -> int:
     ppath = pathlib.Path(proposal).resolve()
+    main = _main_of(ppath)
+    if main is None:
+        return 1
+    try:
+        with _locked(main):
+            return _merge_locked(ppath, dry_run, force, note, hint)
+    except TimeoutError as e:
+        print(f"STOP: {e}")
+        return 1
+
+
+def _main_of(ppath: pathlib.Path):
+    if not ppath.exists():
+        print(f"Forslaget findes ikke: {ppath}")
+        return None
     prop = _read(ppath)
     if not prop.get("basis"):
         print("Forslaget har ingen 'basis:' – det er ikke et forslag oven på en hovedmodel")
-        return 1
+        return None
     main = (ppath.parent / prop["basis"]).resolve()
     if not main.exists():
         print(f"Hovedmodellen findes ikke: {main}")
-        return 1
+        return None
+    return main
+
+
+def _merge_locked(ppath: pathlib.Path, dry_run, force, note, hint=True) -> int:
+    prop = _read(ppath)
+    main = (ppath.parent / prop["basis"]).resolve()
     text = main.read_text(encoding="utf-8")
     old = _read(main)
     if old.get("basis"):
@@ -338,24 +407,20 @@ def merge(proposal, dry_run=False, force=False, note=None) -> int:
     # Has the main model changed since the proposal was created?
     sha_now = _sha(main)
     sha_prop = str(prop.get("basis_sha256") or "")
-    conflicts = set()
-    if sha_prop and sha_prop != sha_now:
-        before = _history_dir(main) / f"{main.stem}.{sha_prop[:12]}.yaml"
-        if not before.exists():
-            print(f"STOP: {main.name} er ændret siden forslaget, og versionen {sha_prop[:12]} findes ikke i history/.")
-            if not force:
-                return 1
-        else:
-            conflicts = _changes(_read(before), old) & _touched(prop)
-            if conflicts:
-                print(f"KONFLIKT: {main.name} er ændret siden forslaget, og de samme elementer er ændret begge steder:")
-                for x in sorted(conflicts):
-                    print("  - " + x)
-                print("  Opdatér forslaget mod den nuværende hovedmodel (og kontrollér igen), eller brug --force.")
-                if not force:
-                    return 1
-            else:
-                print(f"  Hovedmodellen er ændret siden forslaget ({sha_prop[:12]} → {sha_now[:12]}), men ikke i de samme elementer.")
+    conflicts, missing = _conflicts(main, prop, old)
+    if missing:
+        print(f"STOP: {missing}")
+        if not force:
+            return 1
+    elif conflicts:
+        print(f"KONFLIKT: {main.name} er ændret siden forslaget, og de samme elementer er ændret begge steder:")
+        for x in sorted(conflicts):
+            print("  - " + x)
+        print("  Opdatér forslaget mod den nuværende hovedmodel (og kontrollér igen), eller brug --force.")
+        if not force:
+            return 1
+    elif sha_prop and sha_prop != sha_now:
+        print(f"  Hovedmodellen er ændret siden forslaget ({sha_prop[:12]} → {sha_now[:12]}), men ikke i de samme elementer.")
 
     new = _merge(old, prop)
     errors = new.pop("_fejl", [])
@@ -424,5 +489,45 @@ def merge(proposal, dry_run=False, force=False, note=None) -> int:
     if (yaml.safe_load(new_text).get("ejendomskort") or {}).get("fil"):
         from .property_card import generate
         generate(main)
-    print(f"  næste: bim.py build {main.name} og check – IFC'en er ikke bygget om")
+    if hint:
+        print(f"  næste: bim.py build {main.name} og check – IFC'en er ikke bygget om")
     return 0
+
+
+def rebase(proposal, force=False) -> int:
+    """Move a proposal onto the current main model: basis_sha256 is set to the main model as it is now. Stops if the
+    same elements were changed in both places, unless --force (after the proposal has been updated by hand)."""
+    ppath = pathlib.Path(proposal).resolve()
+    main = _main_of(ppath)
+    if main is None:
+        return 1
+    try:
+        with _locked(main):
+            prop = _read(ppath)
+            sha_now = _sha(main)
+            sha_prop = str(prop.get("basis_sha256") or "")
+            if sha_prop == sha_now:
+                print(f"AJOUR: {ppath.name} bygger allerede på {main.name} ({sha_now[:12]})")
+                return 0
+            conflicts, missing = _conflicts(main, prop, _read(main))
+            if (missing or conflicts) and not force:
+                if missing:
+                    print(f"STOP: {missing}")
+                else:
+                    print(f"KONFLIKT: de samme elementer er ændret i {main.name} og i forslaget:")
+                    for x in sorted(conflicts):
+                        print("  - " + x)
+                print("  Se elementerne i hovedmodellen (bim.py show/find), ret forslaget, og kør derefter rebase --force.")
+                return 1
+            _save_version(main)
+            text = ppath.read_text(encoding="utf-8")
+            text, n = re.subn(r"(?m)^basis_sha256:.*$", f"basis_sha256: {sha_now}", text)
+            if not n:
+                text = text.rstrip("\n") + f"\nbasis_sha256: {sha_now}\n"
+            ppath.write_text(text, encoding="utf-8")
+            print(f"REBASE {ppath.name}: {sha_prop[:12] or '-'} → {sha_now[:12]}"
+                  + (f" (tvunget trods {len(conflicts or [])} konflikter)" if (missing or conflicts) else ""))
+            return 0
+    except TimeoutError as e:
+        print(f"STOP: {e}")
+        return 1

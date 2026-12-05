@@ -112,6 +112,17 @@ Anledning: en vurdering af, om en ny session med `/byg:status` betaler sig frem 
 
 **Miljø:** værktøjet kører i sit eget venv (`~/.local/share/byg-bim/venv`, låst i `requirements.txt`, se Python-miljøer). `bim.py` skifter selv til det. Kendte fejl i IfcOpenShell 0.9.0 er omgået og dokumenteret i `lessons.md` (EB-BIM-02).
 
+**Hurtige iterationer, parallelle chats og visning (2026-12-05):** krav fra brugeren: hurtigere iterationer på modellen, flere chats på samme model samtidig og at kunne klikke på et element og bede Claude om at gøre noget med det.
+
+| Komponent | Design |
+|---|---|
+| Parallelle chats | Bygger på forslag/fletning: hver chat har sit eget forslag, og `merge` stopper allerede ved konflikt pr. element. Nyt: en lås om fletningen (`history/.merge.lock`, `flock`, frigives af OS'et, hvis processen dør), så to samtidige fletninger ikke læser samme hovedmodel, og `rebase`, der flytter et forslag op på den nuværende hovedmodel, når ingen af dets elementer er ændret i mellemtiden |
+| `bim.py apply` | Hurtig vej til små, entydige rettelser, som brugeren selv beder om og ser i visningen: rebase → byg → tjek → flet → byg hovedmodellen (3–6 s mod minutter for et fagkald). Porten er deterministisk: ingen byggefejl og ingen `check`-fejl, som hovedmodellen ikke allerede har. Ændringer, der indarbejder andre fags indhold eller er beslutningsgrundlag, går stadig gennem `bim-modeller` og kontrollen – samme opdeling som `vaerktoejskontrol` |
+| `bim.py serve` | Lokal webvisning (stdlib `http.server`, kun 127.0.0.1) med three.js. Overvåger `model.yaml` og `proposals/*.yaml` og genbygger det ændrede til `out/viewer/` (GLB via `export`), og browseren genindlæser via server-sent events. Forslag vises med de ændrede elementer fremhævet. En fejl i et forslag viser fejlen og beholder den sidste gode version |
+| Klik → chat | GLB-knudernes navne følger de stabile GlobalId'er, så sidecar-filen (`.byg.json`) giver tag og spec-element (et tag som `K-YV.1` er segment af `K-YV`). Valget skrives til `bim/selection.json`; `bim.py selection` udskriver det med spec-elementet, og `bim-lookup` må køre den. Visningen og chatten kan stå side om side (Claude-appens forhåndsvisning, VS Code Simple Browser). Næste skridt: chatpanel i selve visningen, hvor hver fane er en Claude Code-session (`claude -p --output-format stream-json --resume`) med valget lagt ind automatisk |
+
+**Fravalgt:** redigering i Bonsai/Blender eller direkte i IFC'en (omgår spec'en og overskrives ved næste build), og et MCP-værktøjskatalog til visningen (tokens pr. kald; filen `selection.json` og én kommando er nok).
+
 ## Python-miljøer (2026-10-28)
 Alle scripts er Python. npm blev fravalgt: de tunge afhængigheder (IfcOpenShell med ifctester/ifcpatch, PyNite) findes kun i Python, og hooks uden afhængigheder er allerede det enkleste mulige – Node ville være en runtime mere, ikke en i stedet for.
 

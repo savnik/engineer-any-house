@@ -376,7 +376,8 @@ def check_ids(f, path, r):
 
 
 # ------------------------------------------------------------------ entry point
-def check(ifc, ids=None, out=None, draw=False, note=None):
+def run(ifc, ids=None, note=None):
+    """All checks on one IFC file → (open file, Report). Writes nothing."""
     ifc = pathlib.Path(ifc)
     f = ifcopenshell.open(str(ifc))
     sidecar_path = ifc.with_suffix(".byg.json")
@@ -392,6 +393,12 @@ def check(ifc, ids=None, out=None, draw=False, note=None):
     ids_path = pathlib.Path(ids) if ids else (ASSETS / "ids" / "byg-bolig.ids")
     if ids_path.exists():
         check_ids(f, ids_path, r)
+    return f, r
+
+
+def check(ifc, ids=None, out=None, draw=False, note=None):
+    ifc = pathlib.Path(ifc)
+    f, r = run(ifc, ids, note)
     out = pathlib.Path(out) if out else ifc.parent
     out.mkdir(parents=True, exist_ok=True)
     report_path = out / f"{ifc.stem}.check.md"
