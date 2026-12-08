@@ -128,6 +128,16 @@ def test_measuring_tape_snaps_to_corners_and_shows_mm(site, page):
     assert f"{expected} mm" in page.inner_text("#meas") and "hjørne" in page.inner_text("#meas")
     assert page.evaluate("[__bim.measure.a.kind, __bim.measure.b.kind]") == ["hjoerne", "hjoerne"]
     assert not _state(page)["selected"]                        # the tool measures; it does not select
+    # Against a face the tape is perpendicular: the face end is the foot of the normal from the other point.
+    off = page.evaluate("""() => { const r = document.querySelector('#view canvas').getBoundingClientRect(), M = __bim.measure;
+      for (let x = r.left + 40; x < r.right - 40; x += 9) for (let y = r.top + 40; y < r.bottom - 40; y += 9) {
+        const f = M.snapAt(x, y);
+        if (!f || f.kind !== 'flade') continue;
+        const [p, q] = M.tape(M.a, f), d = q.clone().sub(p);
+        if (d.length() < 0.2) continue;
+        return [d.clone().cross(f.normal).length() / d.length(), Math.abs(q.clone().sub(f.point).dot(f.normal))]; }
+      return null; }""")
+    assert off and off[0] < 1e-6 and off[1] < 1e-6
     page.keyboard.press("Escape")                              # first Esc drops the measurement …
     assert page.evaluate("__bim.measure.on && !__bim.measure.a")
     page.wait_for_function("document.getElementById('mlabel').hidden", timeout=10_000)   # gone with the next frame

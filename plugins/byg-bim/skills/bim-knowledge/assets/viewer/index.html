@@ -495,7 +495,8 @@ renderer.domElement.addEventListener("dblclick", (e) => {
 // ------------------------------------------------------------ measuring tape
 // With the tool on (button or M), two clicks give the straight distance between two points in mm; the line stays until
 // the next measurement, Esc or the tool is turned off. A point snaps to a corner, else to an edge, else it lies on the
-// face under the cursor. Only the view: nothing is saved and nothing reaches the model. The glb is in metres.
+// face under the cursor. Against a face the tape is perpendicular: the face end moves to the foot of the normal from the
+// other point (on the face's plane), so edge → face and face → face give the clear distance. Only the view: nothing is saved and nothing reaches the model. The glb is in metres.
 const M = S.measure = { on: false, a: null, b: null, hover: null, prev: null };
 const SNAP_PX = { hjoerne: 10, kant: 7 };
 const SNAP_LABEL = { hjoerne: "hjørne", kant: "kant", flade: "flade" };
@@ -549,9 +550,20 @@ function snapAt(clientX, clientY) {
     const first = snapRay.intersectObjects(meshes, false)[0];
     if (!first || first.distance > dist - (0.002 + dist * 0.002)) return { point: cand.point, kind: cand.kind, tag };
   }
-  return { point: hit.point.clone(), kind: "flade", tag };
+  const normal = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
+  return { point: hit.point.clone(), kind: "flade", tag, normal };
 }
 M.snapAt = snapAt;
+
+// The two ends of the tape. A face end is moved to the foot of the perpendicular from the other end; with two faces
+// the second one decides.
+function tape(a, b) {
+  const foot = (pt, f) => pt.clone().addScaledVector(f.normal, -pt.clone().sub(f.point).dot(f.normal));
+  if (b.kind === "flade") return [a.point, foot(a.point, b)];
+  if (a.kind === "flade") return [foot(b.point, a), b.point];
+  return [a.point, b.point];
+}
+M.tape = tape;
 
 function setMeasure(on) {
   M.on = on; M.a = M.b = M.hover = M.prev = null;
@@ -577,35 +589,37 @@ function renderMeasure() {
   const end = (s) => `${SNAP_LABEL[s.kind]}${s.tag ? ` på ${esc(s.tag)}` : ""}`;
   if (!M.a) { $("meas").innerHTML = '<span class="meta">Klik på det første punkt – et hjørne, en kant eller en flade.</span>'; return; }
   if (!M.b) { $("meas").innerHTML = `<span class="meta">Fra ${end(M.a)}. Klik på det andet punkt (Esc: forfra).</span>`; return; }
-  const p = M.a.point, q = M.b.point;
+  const [p, q] = tape(M.a, M.b);
+  const square = M.a.kind === "flade" || M.b.kind === "flade";
   const flat = Math.round(Math.hypot(q.x - p.x, q.z - p.z) * 1000), rise = Math.round(Math.abs(q.y - p.y) * 1000);
   $("meas").innerHTML = `<b>${mm(p, q)} mm</b><div class="meta">vandret ${flat} mm · lodret ${rise} mm</div>
-    <div class="meta">fra ${end(M.a)} til ${end(M.b)}</div>`;
+    <div class="meta">fra ${end(M.a)} til ${end(M.b)}${square ? " – vinkelret på fladen" : ""}</div>`;
 }
 
 function drawMeasure() {
   const r = view.getBoundingClientRect();
-  const place = (el, s, kind) => {
-    const v = s && s.point.clone().project(camera);
+  const place = (el, s, at) => {
+    const v = s && (at || s.point).clone().project(camera);
     el.hidden = !s || v.z > 1;
     if (el.hidden) return;
-    el.className = `mk ${kind || s.kind}`;
+    el.className = `mk ${s.kind}`;
     el.style.left = `${(v.x + 1) / 2 * r.width}px`; el.style.top = `${(1 - v.y) / 2 * r.height}px`;
   };
   const end = M.b || (M.a && M.hover);          // the tape follows the cursor until the second click
   place($("msnap"), M.on && !M.b ? M.hover : null);
-  place($("mA"), M.a); place($("mB"), M.b);
+  const [p, q] = M.a && end ? tape(M.a, end) : [];
+  place($("mA"), M.a, p); place($("mB"), M.b, q);
   mLine.visible = !!(M.a && end);
   const label = $("mlabel");
   label.hidden = !mLine.visible;
   if (!mLine.visible) return;
   const pos = mLine.geometry.getAttribute("position");
-  pos.setXYZ(0, M.a.point.x, M.a.point.y, M.a.point.z); pos.setXYZ(1, end.point.x, end.point.y, end.point.z);
+  pos.setXYZ(0, p.x, p.y, p.z); pos.setXYZ(1, q.x, q.y, q.z);
   pos.needsUpdate = true;
-  const mid = M.a.point.clone().add(end.point).multiplyScalar(0.5).project(camera);
+  const mid = p.clone().add(q).multiplyScalar(0.5).project(camera);
   label.hidden = mid.z > 1;
   label.className = M.b ? "" : "live";
-  label.textContent = `${mm(M.a.point, end.point)} mm`;
+  label.textContent = `${mm(p, q)} mm`;
   label.style.left = `${(mid.x + 1) / 2 * r.width}px`; label.style.top = `${(1 - mid.y) / 2 * r.height}px`;
 }
 
