@@ -138,6 +138,20 @@ def test_measuring_tape_snaps_to_corners_and_shows_mm(site, page):
         return [d.clone().cross(f.normal).length() / d.length(), Math.abs(q.clone().sub(f.point).dot(f.normal))]; }
       return null; }""")
     assert off and off[0] < 1e-6 and off[1] < 1e-6
+    # What the cursor has hold of glows green: a face (fill and rim) or an edge (lines only).
+    page.keyboard.press("Escape")       # start over, so the cursor's own point is the only glow
+    for kind, fills in (("flade", 1), ("kant", 0)):
+        x, y = page.evaluate("""(kind) => { const r = document.querySelector('#view canvas').getBoundingClientRect();
+          for (let x = r.left + 40; x < r.right - 40; x += 5) for (let y = r.top + 40; y < r.bottom - 40; y += 5) {
+            const s = __bim.measure.snapAt(x, y); if (s && s.kind === kind) return [x, y]; }
+          return null; }""", kind)
+        page.mouse.move(x + 30, y + 30)
+        page.mouse.move(x, y)
+        page.wait_for_function(f"__bim.measure.hover && __bim.measure.hover.kind === '{kind}' && __bim.measure.glow.children.length"
+                               f" && __bim.measure.glow.children.filter(o => o.isMesh && !o.isLineSegments2).length === {fills}",
+                               timeout=10_000)
+    page.mouse.click(x, y)
+    page.wait_for_function("!!__bim.measure.a", timeout=10_000)
     page.keyboard.press("Escape")                              # first Esc drops the measurement …
     assert page.evaluate("__bim.measure.on && !__bim.measure.a")
     page.wait_for_function("document.getElementById('mlabel').hidden", timeout=10_000)   # gone with the next frame
