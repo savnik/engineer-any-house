@@ -6,7 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>BIM-visning</title>
 <style>
-  :root { --bg:#f4f4f2; --panel:#fff; --line:#d9d9d4; --ink:#1d1d1b; --muted:#6b6b66; --sel:#1f6feb; --chg:#d97706; --bad:#c2410c; }
+  :root { --bg:#f4f4f2; --panel:#fff; --line:#d9d9d4; --ink:#1d1d1b; --muted:#6b6b66; --sel:#1f6feb; --chg:#d97706; --bad:#c2410c; --tape:#be123c; }
   * { box-sizing: border-box; }
   html, body { margin:0; height:100%; font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; color:var(--ink); background:var(--bg); }
   #app { display:grid; grid-template-columns: 1fr 340px; grid-template-rows: auto 1fr; height:100%; }
@@ -43,6 +43,14 @@
   #view { position:relative; overflow:hidden; }
   #view canvas { display:block; }
   #hint { position:absolute; left:12px; bottom:10px; color:var(--muted); background:#ffffffcc; padding:4px 8px; border-radius:6px; pointer-events:none; }
+  #measure.on { background:var(--tape); color:#fff; border-color:var(--tape); }
+  #view.measuring canvas { cursor:crosshair; }
+  .mk { position:absolute; width:11px; height:11px; margin:-5.5px 0 0 -5.5px; border:2px solid var(--tape); background:#fff; pointer-events:none; }
+  .mk.kant { transform:rotate(45deg); }
+  .mk.flade { border-radius:50%; }
+  #mlabel { position:absolute; transform:translate(-50%,-50%); background:var(--tape); color:#fff; font-weight:700; padding:2px 8px;
+            border-radius:6px; pointer-events:none; white-space:nowrap; }
+  #mlabel.live { opacity:.75; }
   aside { background:var(--panel); border-left:1px solid var(--line); overflow:auto; padding:12px; }
   aside h2 { font-size:12px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); margin:14px 0 6px; }
   aside h2:first-child { margin-top:0; }
@@ -72,16 +80,18 @@
     <button id="fit" title="Zoom til hele modellen">Vis hele</button>
     <button id="hide" title="Skjul de valgte elementer (H eller Ctrl+H)">Skjul valgte</button>
     <button id="showall" title="Vis alle skjulte elementer (Shift+H eller Ctrl+Shift+H)">Vis alle</button>
+    <button id="measure" title="Målebånd: klik på to punkter (hjørne, kant eller flade) og få afstanden i mm (M)">Målebånd</button>
     <label title="Alt andet end det valgte og det ændrede bliver gennemsigtigt (G)"><input type="checkbox" id="ghost"> Fremhæv valg og ændringer</label>
     <span class="legend"><span style="background:var(--sel)"></span>valgt <span style="background:var(--chg);margin-left:8px"></span>ændret i forslaget</span>
     <span id="status">Forbinder …</span>
     <button id="review" title="Vis forskellen mellem forslaget og hovedmodellen i 3D (R)">Review</button>
     <button id="approve" title="Godkend forslaget og flet det ind i hovedmodellen">Approve</button>
   </header>
-  <div id="view"><div id="hint">Klik: vælg (klik igen: fravælg) · Ctrl-klik (eller Shift): flere · Piletaster: flyt (Alt+↑↓: frem/tilbage, Shift: hurtigt) · Dobbeltklik: drej om punktet · Hjul: zoom i kameraets retning (Shift: hurtigt) · Esc: ryd · Ctrl/⌘+Z: fortryd (Shift: gentag) · Ctrl/⌘+C: kopiér til chatten · H / Ctrl+H: skjul valgte (Shift: vis alle) · G: fremhæv · R: review · F: vis hele · træk: drej · højreklik-træk: flyt</div></div>
+  <div id="view"><div class="mk" id="msnap" hidden></div><div class="mk" id="mA" hidden></div><div class="mk" id="mB" hidden></div><div id="mlabel" hidden></div><div id="hint">Klik: vælg (klik igen: fravælg) · Ctrl-klik (eller Shift): flere · Piletaster: flyt (Alt+↑↓: frem/tilbage, Shift: hurtigt) · Dobbeltklik: drej om punktet · Hjul: zoom i kameraets retning (Shift: hurtigt) · Esc: ryd · Ctrl/⌘+Z: fortryd (Shift: gentag) · Ctrl/⌘+C: kopiér til chatten · H / Ctrl+H: skjul valgte (Shift: vis alle) · G: fremhæv · M: målebånd · R: review · F: vis hele · træk: drej · højreklik-træk: flyt</div></div>
   <aside>
     <div class="copybox"><div id="msg" hidden></div><button class="copyicon" data-copy="msg" title="Kopiér beskeden" hidden></button></div>
     <details id="diffwrap" hidden><summary><h2 id="diffhead">Ændringer mod hovedmodellen</h2></summary><div id="diff"></div></details>
+    <div id="measwrap" hidden><h2>Målebånd</h2><div id="meas" class="el"></div></div>
     <h2>Valgt</h2>
     <div id="sel"><p class="muted">Klik på et element i modellen.</p></div>
     <h2>Til chatten</h2>
@@ -126,7 +136,7 @@ function resize() {
   renderer.setSize(r.width, r.height); camera.aspect = r.width / r.height; camera.updateProjectionMatrix();
 }
 new ResizeObserver(resize).observe(view);
-renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); });
+renderer.setAnimationLoop(() => { controls.update(); drawMeasure(); renderer.render(scene, camera); });
 
 // ------------------------------------------------------------ materials
 const tint = (m, hex, alpha) => {
@@ -304,6 +314,7 @@ async function approve() {
 async function loadModel(name) {
   const entry = S.models.find((m) => m.navn === name);
   if (!entry || !entry.glb) return;
+  if (S.model !== name) clearMeasure();           // the points belong to the model they were clicked in
   S.model = name;
   S.glbUrl = entry.glb;
   S.changed = new Set(entry.aendret || []);
@@ -441,6 +452,7 @@ function selectAt(e) {
   if (!down || e.button !== 0 || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4) return;
   const r = renderer.domElement.getBoundingClientRect();
   ptr.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+  if (M.on) { measureClick(e); return; }
   ray.setFromCamera(ptr, camera);
   const ghost = ghostOn();
   const hits = ray.intersectObjects(S.meshes.filter((m) => m.visible), false).filter((h) => h.object.userData.info);
@@ -470,6 +482,7 @@ renderer.domElement.addEventListener("dblclick", (e) => {
     setView(undo.pop()); refreshView();
   }
   S.lastClick = null;
+  if (M.on && M.prev && performance.now() - M.prev.time < 800) { M.a = M.prev.a; M.b = M.prev.b; M.prev = null; renderMeasure(); }
   const r = renderer.domElement.getBoundingClientRect();
   ptr.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
   ray.setFromCamera(ptr, camera);
@@ -478,6 +491,132 @@ renderer.domElement.addEventListener("dblclick", (e) => {
   camera.position.add(hit.point.clone().sub(controls.target));
   controls.target.copy(hit.point);
 });
+
+// ------------------------------------------------------------ measuring tape
+// With the tool on (button or M), two clicks give the straight distance between two points in mm; the line stays until
+// the next measurement, Esc or the tool is turned off. A point snaps to a corner, else to an edge, else it lies on the
+// face under the cursor. Only the view: nothing is saved and nothing reaches the model. The glb is in metres.
+const M = S.measure = { on: false, a: null, b: null, hover: null, prev: null };
+const SNAP_PX = { hjoerne: 10, kant: 7 };
+const SNAP_LABEL = { hjoerne: "hjørne", kant: "kant", flade: "flade" };
+const TAPE = 0xbe123c;
+const mLine = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]),
+                             new THREE.LineBasicMaterial({ color: TAPE, depthTest: false, transparent: true }));
+mLine.renderOrder = 10; mLine.frustumCulled = false; mLine.visible = false; scene.add(mLine);
+const mm = (a, b) => Math.round(a.distanceTo(b) * 1000);
+
+// The element's real edges (not the diagonals of its triangles) in world coordinates, worked out on first use.
+function hardEdges(mesh) {
+  if (!mesh.userData.edges) {
+    const g = new THREE.EdgesGeometry(mesh.geometry, 1);
+    mesh.updateWorldMatrix(true, false);
+    g.applyMatrix4(mesh.matrixWorld);
+    mesh.userData.edges = g.getAttribute("position").array;
+    g.dispose();
+  }
+  return mesh.userData.edges;
+}
+
+const snapRay = new THREE.Raycaster();
+function snapAt(clientX, clientY) {
+  const r = renderer.domElement.getBoundingClientRect();
+  const cx = clientX - r.left, cy = clientY - r.top;
+  ptr.set((cx / r.width) * 2 - 1, -(cy / r.height) * 2 + 1);
+  ray.setFromCamera(ptr, camera);
+  const meshes = S.meshes.filter((m) => m.visible && m.material !== m.userData.ghostMat);
+  const hit = ray.intersectObjects(meshes, false)[0];
+  if (!hit) return null;
+  const tag = (hit.object.userData.info || {}).tag || null;
+  const px = (p) => {
+    const v = p.clone().project(camera);
+    return v.z > 1 ? Infinity : Math.hypot((v.x + 1) / 2 * r.width - cx, (1 - v.y) / 2 * r.height - cy);
+  };
+  // Candidates on the element under the cursor: corners first, then edges, each nearest the cursor first.
+  const arr = hardEdges(hit.object), cands = [];
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+  for (let i = 0; i < arr.length; i += 6) {
+    a.fromArray(arr, i); b.fromArray(arr, i + 3);
+    for (const end of [a, b]) { const d = px(end); if (d <= SNAP_PX.hjoerne) cands.push({ kind: "hjoerne", d, point: end.clone() }); }
+    ray.ray.distanceSqToSegment(a, b, undefined, c);
+    const d = px(c);
+    if (d <= SNAP_PX.kant) cands.push({ kind: "kant", d, point: c.clone() });
+  }
+  cands.sort((x, y) => (x.kind === y.kind ? x.d - y.d : x.kind === "hjoerne" ? -1 : 1));
+  // A candidate on the far side of the element (or behind another one) is not what the user points at.
+  for (const cand of cands.slice(0, 12)) {
+    const dir = cand.point.clone().sub(camera.position), dist = dir.length();
+    snapRay.set(camera.position, dir.normalize());
+    const first = snapRay.intersectObjects(meshes, false)[0];
+    if (!first || first.distance > dist - (0.002 + dist * 0.002)) return { point: cand.point, kind: cand.kind, tag };
+  }
+  return { point: hit.point.clone(), kind: "flade", tag };
+}
+M.snapAt = snapAt;
+
+function setMeasure(on) {
+  M.on = on; M.a = M.b = M.hover = M.prev = null;
+  $("measure").classList.toggle("on", on);
+  view.classList.toggle("measuring", on);
+  renderMeasure();
+}
+function clearMeasure() { M.a = M.b = M.hover = M.prev = null; renderMeasure(); }
+
+function measureClick(e) {
+  const s = snapAt(e.clientX, e.clientY);
+  S.lastClick = null;
+  if (!s) return;
+  M.prev = { a: M.a, b: M.b, time: performance.now() };   // a double-click takes its first click back
+  if (!M.a || M.b) { M.a = s; M.b = null; } else M.b = s;
+  renderMeasure();
+}
+
+// The panel text; the line, the end marks and the label are placed every frame by drawMeasure.
+function renderMeasure() {
+  $("measwrap").hidden = !M.on;
+  if (!M.on) return;
+  const end = (s) => `${SNAP_LABEL[s.kind]}${s.tag ? ` på ${esc(s.tag)}` : ""}`;
+  if (!M.a) { $("meas").innerHTML = '<span class="meta">Klik på det første punkt – et hjørne, en kant eller en flade.</span>'; return; }
+  if (!M.b) { $("meas").innerHTML = `<span class="meta">Fra ${end(M.a)}. Klik på det andet punkt (Esc: forfra).</span>`; return; }
+  const p = M.a.point, q = M.b.point;
+  const flat = Math.round(Math.hypot(q.x - p.x, q.z - p.z) * 1000), rise = Math.round(Math.abs(q.y - p.y) * 1000);
+  $("meas").innerHTML = `<b>${mm(p, q)} mm</b><div class="meta">vandret ${flat} mm · lodret ${rise} mm</div>
+    <div class="meta">fra ${end(M.a)} til ${end(M.b)}</div>`;
+}
+
+function drawMeasure() {
+  const r = view.getBoundingClientRect();
+  const place = (el, s, kind) => {
+    const v = s && s.point.clone().project(camera);
+    el.hidden = !s || v.z > 1;
+    if (el.hidden) return;
+    el.className = `mk ${kind || s.kind}`;
+    el.style.left = `${(v.x + 1) / 2 * r.width}px`; el.style.top = `${(1 - v.y) / 2 * r.height}px`;
+  };
+  const end = M.b || (M.a && M.hover);          // the tape follows the cursor until the second click
+  place($("msnap"), M.on && !M.b ? M.hover : null);
+  place($("mA"), M.a); place($("mB"), M.b);
+  mLine.visible = !!(M.a && end);
+  const label = $("mlabel");
+  label.hidden = !mLine.visible;
+  if (!mLine.visible) return;
+  const pos = mLine.geometry.getAttribute("position");
+  pos.setXYZ(0, M.a.point.x, M.a.point.y, M.a.point.z); pos.setXYZ(1, end.point.x, end.point.y, end.point.z);
+  pos.needsUpdate = true;
+  const mid = M.a.point.clone().add(end.point).multiplyScalar(0.5).project(camera);
+  label.hidden = mid.z > 1;
+  label.className = M.b ? "" : "live";
+  label.textContent = `${mm(M.a.point, end.point)} mm`;
+  label.style.left = `${(mid.x + 1) / 2 * r.width}px`; label.style.top = `${(1 - mid.y) / 2 * r.height}px`;
+}
+
+let hoverFrame = 0;
+renderer.domElement.addEventListener("pointermove", (e) => {
+  if (!M.on || M.b || e.buttons) return;         // not while dragging the view, and not after the second point
+  cancelAnimationFrame(hoverFrame);
+  hoverFrame = requestAnimationFrame(() => { M.hover = M.on && !M.b ? snapAt(e.clientX, e.clientY) : null; });
+});
+renderer.domElement.addEventListener("pointerleave", () => { M.hover = null; });
+$("measure").onclick = () => setMeasure(!M.on);
 
 // Arrow keys: move the view sideways (left/right) and up/down on the screen; Shift = bigger steps;
 // Alt/Option + up/down = forwards/backwards. Camera and orbit point move together, so the angle stays.
@@ -555,7 +694,9 @@ window.addEventListener("keydown", (e) => {
   // Ctrl+H hides the selection, Ctrl+Shift+H shows everything (not Cmd+H, which hides the app on macOS).
   if (e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "h") { e.preventDefault(); e.shiftKey ? showAll() : hideSelected(); return; }
   if (mod || e.altKey && !e.key.startsWith("Arrow")) return;
-  if (e.key === "Escape") record(() => S.selected.clear());
+  // Esc with the tape: first drop the measurement, then put the tool away. Otherwise it clears the selection.
+  if (e.key === "Escape") { if (M.on) { M.a ? clearMeasure() : setMeasure(false); } else record(() => S.selected.clear()); }
+  if (e.key.toLowerCase() === "m") setMeasure(!M.on);
   if (e.key.toLowerCase() === "r" && !e.shiftKey) { S.review ? exitReview() : enterReview(); }
   if (e.key.toLowerCase() === "h") e.shiftKey ? showAll() : hideSelected();
   if (e.key.toLowerCase() === "f") fit();

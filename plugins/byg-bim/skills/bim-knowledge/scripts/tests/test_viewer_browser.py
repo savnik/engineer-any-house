@@ -1,5 +1,6 @@
 """The viewer page in a real browser (headless Chromium via Playwright): it loads the models, a click selects, Ctrl+H
-hides and Ctrl+Z undoes, and Approve opens Review first and merges on the second click.
+hides and Ctrl+Z undoes, the measuring tape snaps to corners and shows the distance in mm, and Approve opens Review first
+and merges on the second click.
 
 Skipped when Playwright is not installed (CI job `viewer`). The page loads three.js from jsdelivr, so it needs the net.
 BYG_TEST_BROWSER=chrome uses the installed Google Chrome instead of Playwright's own Chromium.
@@ -76,6 +77,62 @@ def test_viewer_loads_selects_hides_and_undoes(site, page):
     page.keyboard.press("Control+z")
     s = _state(page)
     assert not s["hidden"] and s["selected"] == tags
+    assert not page.errors, page.errors
+
+
+# Two corners the tape can snap to, at least half a metre apart: screen positions (2 px off the corner) and the points.
+_TWO_CORNERS = """() => {
+  const S = window.__bim, r = document.querySelector('#view canvas').getBoundingClientRect(), found = [];
+  const v = new S.camera.position.constructor();
+  for (const m of S.meshes) {
+    const pos = m.geometry.getAttribute('position');
+    for (let i = 0; i < pos.count && found.length < 2; i++) {
+      v.fromBufferAttribute(pos, i).applyMatrix4(m.matrixWorld);
+      const world = v.clone(), s = v.clone().project(S.camera);
+      const x = r.left + (s.x + 1) / 2 * r.width + 2, y = r.top + (1 - s.y) / 2 * r.height + 2;
+      if (s.z > 1 || x < r.left + 20 || x > r.right - 20 || y < r.top + 20 || y > r.bottom - 20) continue;
+      if (found.length && found[0].world.distanceTo(world) < 0.5) continue;
+      const snap = S.measure.snapAt(x, y);
+      if (snap && snap.kind === 'hjoerne' && snap.point.distanceTo(world) < 1e-6) found.push({ x, y, world });
+    }
+  }
+  return found.map((f) => ({ x: f.x, y: f.y, p: f.world.toArray() }));
+}"""
+
+
+def test_measuring_tape_snaps_to_corners_and_shows_mm(site, page):
+    # The glb is in metres: the proposal's 3000 mm wall is about 3 units long.
+    page.select_option("#model", "chat-a")
+    page.wait_for_function("__bim.model === 'chat-a' && __bim.meshes.some(m => m.userData.info && m.userData.info.tag === 'S-IV9')",
+                           timeout=LOAD_TIMEOUT)
+    length = page.evaluate("""() => { const S = __bim, V = S.camera.position.constructor, lo = new V(Infinity, Infinity, Infinity),
+        hi = new V(-Infinity, -Infinity, -Infinity);
+      for (const m of S.meshes.filter(m => m.userData.info && m.userData.info.tag === 'S-IV9')) {
+        m.geometry.computeBoundingBox();
+        for (const c of [m.geometry.boundingBox.min, m.geometry.boundingBox.max]) { const w = c.clone().applyMatrix4(m.matrixWorld); lo.min(w); hi.max(w); } }
+      return Math.max(hi.x - lo.x, hi.y - lo.y, hi.z - lo.z); }""")
+    assert 2.5 < length < 3.5
+
+    page.keyboard.press("m")
+    assert page.evaluate("__bim.measure.on") and "on" in page.get_attribute("#measure", "class")
+    a, b = page.evaluate(_TWO_CORNERS)
+    page.mouse.click(a["x"], a["y"])
+    page.wait_for_timeout(600)   # apart, so the two clicks never count as a double-click
+    page.mouse.move(b["x"], b["y"])
+    page.wait_for_function("__bim.measure.hover && !document.getElementById('mlabel').hidden", timeout=10_000)   # live tape
+    page.mouse.click(b["x"], b["y"])
+    page.wait_for_function("!!__bim.measure.b", timeout=10_000)
+    expected = round(sum((p - q) ** 2 for p, q in zip(a["p"], b["p"])) ** 0.5 * 1000)
+    assert expected >= 500
+    page.wait_for_function(f"document.getElementById('mlabel').textContent === '{expected} mm'", timeout=10_000)
+    assert f"{expected} mm" in page.inner_text("#meas") and "hjørne" in page.inner_text("#meas")
+    assert page.evaluate("[__bim.measure.a.kind, __bim.measure.b.kind]") == ["hjoerne", "hjoerne"]
+    assert not _state(page)["selected"]                        # the tool measures; it does not select
+    page.keyboard.press("Escape")                              # first Esc drops the measurement …
+    assert page.evaluate("__bim.measure.on && !__bim.measure.a")
+    page.wait_for_function("document.getElementById('mlabel').hidden", timeout=10_000)   # gone with the next frame
+    page.keyboard.press("Escape")                              # … the second puts the tool away
+    assert not page.evaluate("__bim.measure.on") and page.is_hidden("#measwrap")
     assert not page.errors, page.errors
 
 
