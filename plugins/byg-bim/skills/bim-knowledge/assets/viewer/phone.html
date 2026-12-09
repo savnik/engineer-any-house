@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="da">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>BIM-model</title>
+<meta name="claude:search" content="3D-visning af en bygningsmodel (BIM) til telefonen. Drej, zoom og flyt modellen med fingrene, tryk på en bygningsdel for at se dens mål og data, og mål afstanden mellem to punkter. Etager kan slås til og fra. Også kaldet telefonvisning, modelviewer eller IFC-viewer.">
+<style>
+  /* Layout: one screen. Top bar, the model fills the rest, a panel under it (beside it on a wide screen). */
+  :root {
+    --bg:#eef0ee; --panel:#ffffff; --line:#d3d8d4; --ink:#161a18; --muted:#5d6661; --accent:#0b6bcb; --accent-ink:#ffffff;
+    --measure:#c2410c; --warn:#9a3412; --chip:#e6eae7;
+    --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg:#15181a; --panel:#1f2326; --line:#353b3f; --ink:#eef1ef; --muted:#9aa5a0; --accent:#5aa9f5; --accent-ink:#06121e;
+      --measure:#fb923c; --warn:#fdba74; --chip:#2a3034; color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg:#15181a; --panel:#1f2326; --line:#353b3f; --ink:#eef1ef; --muted:#9aa5a0; --accent:#5aa9f5; --accent-ink:#06121e;
+    --measure:#fb923c; --warn:#fdba74; --chip:#2a3034; color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; }
+  body { font: 15px/1.4 var(--font); color:var(--ink); background:var(--bg); overflow:hidden; }
+  #app { display:grid; grid-template-rows:auto minmax(0, 1fr) auto; height:100%; }
+  header { display:flex; align-items:baseline; gap:10px; flex-wrap:wrap; background:var(--panel); border-bottom:1px solid var(--line);
+           padding: calc(8px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right)) 8px calc(16px + env(safe-area-inset-left)); }
+  header h1 { font-size:16px; margin:0; overflow-wrap:anywhere; }
+  #built { color:var(--muted); font-size:13px; font-variant-numeric: tabular-nums; }
+  #view { position:relative; overflow:hidden; min-height:0; touch-action:none; }
+  #view canvas { display:block; }
+  #tools { position:absolute; left:0; right:0; bottom:10px; display:flex; gap:8px; justify-content:center; flex-wrap:wrap; padding:0 16px; pointer-events:none; }
+  button { font:inherit; color:var(--ink); background:var(--panel); border:1px solid var(--line); border-radius:10px;
+           min-height:44px; padding:8px 14px; cursor:pointer; }
+  button:focus-visible, input:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  #tools button { pointer-events:auto; box-shadow:0 1px 4px #0003; }
+  button[aria-pressed="true"] { background:var(--accent); color:var(--accent-ink); border-color:var(--accent); font-weight:600; }
+  button.primary { background:var(--accent); color:var(--accent-ink); border-color:var(--accent); font-weight:600; }
+  .dot { position:absolute; width:14px; height:14px; margin:-7px 0 0 -7px; border-radius:50%; background:var(--measure);
+         border:2px solid var(--panel); pointer-events:none; }
+  #mlabel { position:absolute; transform:translate(-50%, -150%); background:var(--measure); color:#fff; font-weight:700;
+            padding:3px 9px; border-radius:8px; pointer-events:none; white-space:nowrap; font-variant-numeric: tabular-nums; }
+  #panel { background:var(--panel); border-top:1px solid var(--line); overflow:auto; max-height:44vh; display:flex; flex-direction:column; gap:10px;
+           padding: 12px calc(16px + env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left)); }
+  #panel h2 { font-size:17px; margin:0; overflow-wrap:anywhere; }
+  #panel p { margin:0; }
+  .muted { color:var(--muted); }
+  .warn { color:var(--warn); }
+  .chips { display:flex; gap:6px; flex-wrap:wrap; }
+  .chip { background:var(--chip); border-radius:999px; padding:2px 10px; font-size:13px; }
+  dl { display:grid; grid-template-columns:auto 1fr; gap:4px 16px; margin:0; font-variant-numeric: tabular-nums; }
+  dt { color:var(--muted); } dd { margin:0; font-weight:600; }
+  .big { font-size:26px; font-weight:700; font-variant-numeric: tabular-nums; }
+  pre { margin:0; white-space:pre-wrap; overflow-wrap:anywhere; background:var(--chip); border-radius:8px; padding:8px; font:12.5px/1.45 var(--mono); }
+  .row { display:flex; gap:8px; flex-wrap:wrap; }
+  .row button { flex:1 1 auto; }
+  #storeys { display:flex; flex-direction:column; }
+  #storeys label { display:flex; align-items:center; gap:10px; min-height:44px; }
+  #storeys input { width:22px; height:22px; }
+  [hidden] { display:none !important; }
+  @media (min-width: 800px) {
+    #app { grid-template-rows:auto minmax(0, 1fr); grid-template-columns:minmax(0, 1fr) 360px; }
+    header { grid-column:1 / 3; }
+    #panel { max-height:none; border-top:0; border-left:1px solid var(--line); }
+  }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="app">
+  <header><h1 id="name">BIM-model</h1><span id="built">Henter modellen …</span></header>
+  <div id="view">
+    <div class="dot" id="dotA" hidden></div><div class="dot" id="dotB" hidden></div><div id="mlabel" hidden></div>
+    <div id="tools">
+      <button id="fit" type="button">Vis hele</button>
+      <button id="measure" type="button" aria-pressed="false">Mål</button>
+      <button id="storeybtn" type="button" aria-pressed="false">Etager</button>
+      <button id="showall" type="button" hidden>Vis skjulte</button>
+    </div>
+  </div>
+  <div id="panel" aria-live="polite"></div>
+</div>
+<!--BIM-DATA-->
+<script type="module">
+import * as THREE from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+
+// A read-only copy of the main model, made by `bim.py snapshot`: the page talks to no server. The data comes from the
+// file beside the page (model.json) or, in a single-file snapshot, from the script element above. The model itself is
+// in the data as base64 glTF.
+const $ = (id) => document.getElementById(id);
+const view = $("view"), panel = $("panel");
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+view.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8a80, 2.2));
+const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(30, 60, 20); scene.add(sun);
+const camera = new THREE.PerspectiveCamera(45, 1, 0.05, 5000);
+const controls = new OrbitControls(camera, renderer.domElement);   // one finger: rotate; two fingers: zoom and move
+controls.enableDamping = true; controls.dampingFactor = 0.25; controls.rotateSpeed = 0.9; controls.screenSpacePanning = true;
+
+const S = window.__bim = { camera, controls, data: null, root: null, meshes: [], selected: null, hidden: new Set(),
+                           hiddenStoreys: new Set(), mode: "info", points: [], size: 10, ready: false };
+
+function theme() { scene.background = new THREE.Color(getComputedStyle(document.documentElement).getPropertyValue("--bg").trim()); }
+theme();
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", theme);
+new MutationObserver(theme).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+
+function resize() {
+  const r = view.getBoundingClientRect();
+  if (!r.width || !r.height) return;
+  renderer.setSize(r.width, r.height); camera.aspect = r.width / r.height; camera.updateProjectionMatrix();
+}
+new ResizeObserver(resize).observe(view);
+
+// ------------------------------------------------------------ text
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const cls = (k) => String(k || "").replace(/^Ifc/, "");
+const num = (v, digits) => Number(v).toLocaleString("da-DK", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+const mm = (metres) => `${num(Math.round(metres * 1000), 0)} mm`;
+// Quantities from the model (the sidecar's qto): lengths in mm, areas in m², volumes in m³.
+const QTO = [["Length", "Længde", "mm"], ["Width", "Tykkelse", "mm"], ["Height", "Højde", "mm"], ["Depth", "Dybde", "mm"],
+             ["NetSideArea", "Sideareal (netto)", "m²"], ["NetFloorArea", "Gulvareal (netto)", "m²"], ["NetArea", "Areal (netto)", "m²"],
+             ["Area", "Areal", "m²"], ["NetVolume", "Volumen (netto)", "m³"]];
+function quantities(q) {
+  const rows = QTO.filter(([k]) => typeof q[k] === "number")
+    .map(([k, label, unit]) => `<dt>${label}</dt><dd>${unit === "mm" ? num(q[k], 0) : num(q[k], 2)} ${unit}</dd>`);
+  return rows.length ? `<dl>${rows.join("")}</dl>` : "";
+}
+
+// ------------------------------------------------------------ loading
+async function readData() {
+  const inline = $("bim-data");
+  let data;
+  if (inline) data = JSON.parse(inline.textContent);
+  else {
+    const r = await fetch("model.json");
+    if (!r.ok) throw new Error(`model.json: ${r.status}`);
+    data = await r.json();
+  }
+  const raw = atob(data.glb), bytes = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+  delete data.glb;
+  return [data, bytes.buffer];
+}
+
+async function start() {
+  const [data, glb] = await readData();
+  const gltf = await new GLTFLoader().parseAsync(glb, "");
+  S.data = data; S.root = gltf.scene;
+  S.root.traverse((o) => {
+    if (!o.isMesh) return;
+    let info = null;
+    for (let x = o; x && !info; x = x.parent) info = data.elementer[x.name] || null;
+    o.userData.info = info; o.userData.base = o.material; S.meshes.push(o);
+  });
+  scene.add(S.root);
+  $("name").textContent = data.navn || "BIM-model";
+  const built = new Date(data.bygget);
+  $("built").textContent = `Kopi fra ${built.toLocaleString("da-DK", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })}`
+    + (data.byggefejl ? ` · ${data.byggefejl} byggefejl` : "");
+  resize();
+  if (!restoreView()) fit();
+  S.size = new THREE.Box3().setFromObject(S.root).getSize(new THREE.Vector3()).length();
+  camera.near = S.size / 500; camera.far = S.size * 20; camera.updateProjectionMatrix();
+  applyStyles(); render();
+  S.ready = true;
+}
+
+function fit() {
+  const box = new THREE.Box3().setFromObject(S.root);
+  if (box.isEmpty()) return;
+  const size = box.getSize(new THREE.Vector3()).length(), center = box.getCenter(new THREE.Vector3());
+  controls.target.copy(center);
+  // On a tall screen the model is narrower than the view is high: stand further back.
+  const back = camera.aspect < 1 ? 0.9 / Math.sqrt(Math.max(camera.aspect, 0.3)) : 0.9;
+  camera.position.copy(center).add(new THREE.Vector3(0.7, 0.55, 0.9).multiplyScalar(size * back));
+  scheduleSave();
+}
+
+// ------------------------------------------------------------ styles
+const selMat = (m) => { const c = m.clone(); c.emissive = new THREE.Color(0x1f6feb); c.emissiveIntensity = 0.6; return c; };
+function applyStyles() {
+  for (const m of S.meshes) {
+    const info = m.userData.info;
+    m.material = info && info.tag === S.selected ? (m.userData.selMat ??= selMat(m.userData.base)) : m.userData.base;
+    m.visible = !(info && (S.hidden.has(info.tag) || S.hiddenStoreys.has(info.etage)));
+  }
+  $("showall").hidden = !S.hidden.size;
+  scheduleSave();
+}
+
+// ------------------------------------------------------------ picking
+const ray = new THREE.Raycaster(), ptr = new THREE.Vector2();
+function pick(x, y, touch) {
+  const r = renderer.domElement.getBoundingClientRect();
+  ptr.set(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1);
+  ray.setFromCamera(ptr, camera);
+  const hit = ray.intersectObjects(S.meshes.filter((m) => m.visible), false)[0];
+  if (!hit) return null;
+  // Snap to the nearest corner of the face that was hit, when it is within a finger's (or cursor's) reach on the
+  // screen: a measurement between two corners is exact, one between two points on a surface is where the finger landed.
+  const pos = hit.object.geometry.attributes.position, reach = touch ? 24 : 12;
+  let point = hit.point.clone(), best = reach, snapped = false;
+  for (const i of hit.face ? [hit.face.a, hit.face.b, hit.face.c] : []) {
+    const v = new THREE.Vector3().fromBufferAttribute(pos, i).applyMatrix4(hit.object.matrixWorld);
+    const p = v.clone().project(camera);
+    const d = Math.hypot((p.x + 1) / 2 * r.width + r.left - x, (1 - p.y) / 2 * r.height + r.top - y);
+    if (d < best) { best = d; point = v; snapped = true; }
+  }
+  return { point, snapped, info: hit.object.userData.info, surface: hit.point.clone() };
+}
+
+// A tap: one finger (or the mouse) down and up at the same place. A drag or a two-finger gesture moves the camera.
+const down = new Map();
+let gesture = false, lastTap = null;
+renderer.domElement.addEventListener("pointerdown", (e) => {
+  if (down.size) gesture = true; else gesture = false;
+  down.set(e.pointerId, { x: e.clientX, y: e.clientY, t: performance.now() });
+});
+renderer.domElement.addEventListener("pointerup", (e) => {
+  const d = down.get(e.pointerId);
+  down.delete(e.pointerId);
+  if (!d || gesture || e.button > 0 || !S.ready) return;
+  if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 8 || performance.now() - d.t > 600) return;
+  tap(e.clientX, e.clientY, e.pointerType === "touch");
+});
+renderer.domElement.addEventListener("pointercancel", (e) => down.delete(e.pointerId));
+renderer.domElement.addEventListener("contextmenu", (e) => e.preventDefault());
+
+function tap(x, y, touch) {
+  const hit = pick(x, y, touch), now = performance.now();
+  // Double tap: turn around the point (the view direction is kept).
+  if (hit && lastTap && now - lastTap.t < 350 && Math.hypot(x - lastTap.x, y - lastTap.y) < 30) {
+    camera.position.add(hit.surface.clone().sub(controls.target)); controls.target.copy(hit.surface);
+    lastTap = null; scheduleSave();
+    return;
+  }
+  lastTap = { x, y, t: now };
+  if (S.mode === "measure") {
+    if (!hit) return;
+    if (S.points.length >= 2) S.points = [];
+    S.points.push(hit);
+    drawMeasure(); render();
+    return;
+  }
+  S.selected = hit && hit.info ? hit.info.tag : null;
+  if (S.mode === "storeys") setMode("info");
+  applyStyles(); render();
+}
+
+// ------------------------------------------------------------ measuring
+const line = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xea580c, depthTest: false }));
+line.renderOrder = 10; line.visible = false; line.frustumCulled = false; scene.add(line);
+function drawMeasure() {
+  line.visible = S.points.length === 2;
+  if (line.visible) line.geometry.setFromPoints(S.points.map((p) => p.point));
+}
+function distance() {
+  if (S.points.length < 2) return null;
+  const [a, b] = S.points.map((p) => p.point);   // glTF: metres, Y up
+  return { total: a.distanceTo(b), level: Math.hypot(b.x - a.x, b.z - a.z), vertical: Math.abs(b.y - a.y) };
+}
+function place(el, v) {
+  const p = v.clone().project(camera);
+  el.hidden = p.z > 1 || p.z < -1;
+  el.style.left = `${(p.x + 1) / 2 * view.clientWidth}px`; el.style.top = `${(1 - p.y) / 2 * view.clientHeight}px`;
+}
+function overlay() {
+  const on = S.mode === "measure";
+  if (on && S.points[0]) place($("dotA"), S.points[0].point); else $("dotA").hidden = true;
+  if (on && S.points[1]) place($("dotB"), S.points[1].point); else $("dotB").hidden = true;
+  const d = on && distance();
+  if (d) { place($("mlabel"), S.points[0].point.clone().lerp(S.points[1].point, 0.5)); $("mlabel").textContent = mm(d.total); }
+  else $("mlabel").hidden = true;
+  line.visible = !!d;
+}
+
+// ------------------------------------------------------------ panel
+function setMode(mode) {
+  S.mode = S.mode === mode ? "info" : mode;
+  if (S.mode !== "measure") S.points = [];
+  $("measure").setAttribute("aria-pressed", S.mode === "measure");
+  $("storeybtn").setAttribute("aria-pressed", S.mode === "storeys");
+  drawMeasure(); render();
+}
+
+const where = (p) => (p.info ? p.info.tag : "modellen") + (p.snapped ? " (hjørne)" : " (flade)");
+function measureText() {
+  const d = distance();
+  return `Målt i BIM-modellen (${S.data.navn}, kopi fra ${S.data.bygget}): ${mm(d.total)} fra ${where(S.points[0])} til ${where(S.points[1])}`
+    + ` – vandret ${mm(d.level)}, lodret ${mm(d.vertical)}.`;
+}
+function elementText(d) {
+  return `Valgt i BIM-modellen (${S.data.navn}): ${d.tag} (${cls(d.klasse)}, etage ${d.etage}`
+    + `${d.id && d.id !== d.tag ? `, spec-element ${d.id}` : ""})`;
+}
+
+function render() {
+  if (S.mode === "measure") {
+    const d = distance();
+    panel.innerHTML = d ? `
+      <div class="big">${mm(d.total)}</div>
+      <dl><dt>Vandret</dt><dd>${mm(d.level)}</dd><dt>Lodret</dt><dd>${mm(d.vertical)}</dd>
+          <dt>Fra</dt><dd>${esc(where(S.points[0]))}</dd><dt>Til</dt><dd>${esc(where(S.points[1]))}</dd></dl>
+      ${S.points.every((p) => p.snapped) ? "" : '<p class="warn">Et punkt på en flade ligger, hvor fingeren ramte. Tryk tæt på et hjørne for et præcist mål.</p>'}
+      <p class="muted">Målet er modellens. Tjek elementets kilde, før du skærer efter det.</p>
+      <div class="row"><button type="button" data-do="copy-measure" class="primary">Kopiér målet</button><button type="button" data-do="again">Nyt mål</button></div>`
+      : `<h2>Mål en afstand</h2><p>${S.points.length ? "Tryk på det andet punkt." : "Tryk på det første punkt."}
+         Punktet hopper til det nærmeste hjørne. Zoom ind for at ramme præcist.</p>`;
+    return;
+  }
+  if (S.mode === "storeys") {
+    const rows = Object.entries(S.data.etager).sort((a, b) => b[1].kote - a[1].kote).map(([id, e]) =>
+      `<label><input type="checkbox" id="storey-${esc(id)}" data-storey="${esc(id)}" ${S.hiddenStoreys.has(id) ? "" : "checked"}> ${esc(e.navn)} <span class="muted">(${esc(id)}, kote ${esc(e.kote)})</span></label>`);
+    panel.innerHTML = `<h2>Etager</h2><div id="storeys">${rows.join("") || '<p class="muted">Modellen har ingen etager.</p>'}</div>`;
+    return;
+  }
+  const d = S.selected && Object.values(S.data.elementer).find((e) => e.tag === S.selected);
+  if (!d) {
+    panel.innerHTML = `<p>Tryk på en bygningsdel for at se dens mål og data.</p>
+      <p class="muted">Én finger drejer, to fingre zoomer og flytter. Dobbelttryk drejer om punktet.</p>`;
+    return;
+  }
+  panel.innerHTML = `
+    <h2>${esc(d.tag)}</h2>
+    <div class="chips"><span class="chip">${esc(cls(d.klasse))}</span><span class="chip">etage ${esc(d.etage)}</span>
+      ${d.status ? `<span class="chip">${esc(d.status)}</span>` : ""}</div>
+    ${quantities(d.maengder || {})}
+    ${d.spec ? `<pre>${esc(d.spec)}</pre>` : '<p class="muted">Genereret element uden egen linje i modellen.</p>'}
+    <div class="row"><button type="button" data-do="copy-element" class="primary">Kopiér til chatten</button><button type="button" data-do="hide">Skjul</button></div>`;
+}
+
+async function copy(text, btn) {
+  const label = btn.textContent;
+  try { await navigator.clipboard.writeText(text); btn.textContent = "Kopieret"; }
+  catch { btn.textContent = "Kunne ikke kopiere"; }
+  setTimeout(() => { btn.textContent = label; }, 1400);
+}
+panel.addEventListener("click", (e) => {
+  const btn = e.target.closest("button[data-do]");
+  if (!btn) return;
+  const action = btn.dataset.do;
+  if (action === "copy-measure") copy(measureText(), btn);
+  if (action === "copy-element") copy(elementText(Object.values(S.data.elementer).find((x) => x.tag === S.selected)), btn);
+  if (action === "again") { S.points = []; drawMeasure(); render(); }
+  if (action === "hide") { S.hidden.add(S.selected); S.selected = null; applyStyles(); render(); }
+});
+panel.addEventListener("change", (e) => {
+  const id = e.target.dataset.storey;
+  if (!id) return;
+  e.target.checked ? S.hiddenStoreys.delete(id) : S.hiddenStoreys.add(id);
+  applyStyles();
+});
+$("fit").onclick = fit;
+$("measure").onclick = () => setMode("measure");
+$("storeybtn").onclick = () => setMode("storeys");
+$("showall").onclick = () => { S.hidden.clear(); applyStyles(); };
+
+// Pinch zoom stalls when the camera reaches the point it turns around: after a gesture, push that point ahead.
+controls.addEventListener("end", () => {
+  const min = S.size * 0.03;
+  if (camera.position.distanceTo(controls.target) < min) {
+    controls.target.copy(camera.position).add(camera.getWorldDirection(new THREE.Vector3()).multiplyScalar(min * 3));
+  }
+});
+
+// ------------------------------------------------------------ saved view
+// Camera and hidden storeys are kept in this browser per case, so they are there again when the copy is updated.
+let saveTimer = null;
+const key = () => `bim-telefon:${S.data ? S.data.sag : ""}`;
+function scheduleSave() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    if (!S.data) return;
+    try {
+      localStorage.setItem(key(), JSON.stringify({ cam: camera.position.toArray(), target: controls.target.toArray(),
+                                                    storeys: [...S.hiddenStoreys] }));
+    } catch { /* no storage here: the view starts fitted next time */ }
+  }, 400);
+}
+function restoreView() {
+  let v = null;
+  try { v = JSON.parse(localStorage.getItem(key()) || "null"); } catch { v = null; }
+  if (!v || !v.cam || !v.target) return false;
+  camera.position.fromArray(v.cam); controls.target.fromArray(v.target);
+  S.hiddenStoreys = new Set((v.storeys || []).filter((id) => id in S.data.etager));
+  return true;
+}
+controls.addEventListener("change", scheduleSave);
+
+renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); overlay(); });
+start().catch((err) => {
+  $("built").textContent = "Modellen kunne ikke hentes";
+  panel.innerHTML = `<p class="warn">Modellen kunne ikke hentes (${esc(err.message)}). Genindlæs siden. Hjælper det ikke, så opdatér visningen fra en chat.</p>`;
+});
+</script>
+</body>
+</html>
