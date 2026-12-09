@@ -134,9 +134,9 @@ def test_phone_page_measures_between_two_taps(phone):
         if phone.evaluate("__bim.points.length === 2"):
             break
     assert phone.evaluate("__bim.points.length") == 2
-    metres = phone.evaluate("__bim.points[0].point.distanceTo(__bim.points[1].point)")
+    metres = phone.evaluate("__bim.span[0].distanceTo(__bim.span[1])")
     shown = int(re.sub(r"\D", "", phone.inner_text("#mlabel")))
-    assert metres > 0 and shown == round(metres * 1000)
+    assert shown == round(metres * 1000)
     assert phone.inner_text("#panel .big") == phone.inner_text("#mlabel") and "Horizontal" in phone.inner_text("#panel")
     assert not phone.errors, phone.errors
 
@@ -193,4 +193,32 @@ def test_measuring_snaps_to_corners_and_edges_also_from_just_outside(phone):
     assert "(corner)" in phone.inner_text("#panel")
     # Emptiness beside the model: nothing to snap to from far away.
     assert phone.evaluate("__bim.snap(3, arguments[0], true)" .replace("arguments[0]", str(box["y"] + 3))) is None
+    assert not phone.errors, phone.errors
+
+
+def test_measuring_gives_the_shortest_distance_and_lights_up_the_edge(phone):
+    # Two parallel edges 2.4 m apart, tapped at different places along them: the distance straight across, not between the taps.
+    got = phone.evaluate("""() => { const V = __bim.camera.position.constructor, v = (x, y, z) => new V(x, y, z);
+        const edge = (y, x) => ({ kind: "edge", a: v(0, y, 0), b: v(10, y, 0), point: v(x, y, 0) });
+        const face = (n, at) => ({ kind: "face", normal: n, point: at });
+        const len = (p, q) => { const [a, b, exact] = __bim.ends(p, q); return [Math.round(a.distanceTo(b) * 1000), exact]; };
+        return { edges: len(edge(0, 2), edge(2.4, 7)),
+                 cornerEdge: len({ kind: "corner", point: v(3, 1, 0) }, edge(0, 9)),
+                 faces: len(face(v(1, 0, 0), v(0, 1, 5)), face(v(-1, 0, 0), v(3.6, 2, 1))),
+                 crossing: len({ kind: "edge", a: v(0, 0, 0), b: v(4, 0, 0), point: v(1, 0, 0) },
+                               { kind: "edge", a: v(2, 1, -3), b: v(2, 1, 3), point: v(2, 1, 2) }),
+                 angled: len(face(v(1, 0, 0), v(0, 0, 0)), face(v(0, 0, 1), v(3, 0, 4))) }; }""")
+    assert got == {"edges": [2400, True], "cornerEdge": [1000, True], "faces": [3600, True], "crossing": [2449, False],
+                   "angled": [5000, False]}
+    # In the page: a tap near an edge picks it and lights it up along its whole length.
+    box = phone.locator("#view canvas").bounding_box()
+    at = phone.evaluate("""([x0, y0, w, h]) => { for (let fy = 0.2; fy < 0.8; fy += 0.02) for (let fx = 0.15; fx < 0.85; fx += 0.02) {
+          const s = __bim.snap(x0 + w * fx, y0 + h * fy, true);
+          if (s && s.kind === "edge") return [x0 + w * fx, y0 + h * fy]; } return null; }""", [box["x"], box["y"], box["width"], box["height"]])
+    phone.click("#measure")
+    phone.touchscreen.tap(*at)
+    phone.wait_for_timeout(500)
+    assert phone.evaluate("[__bim.points[0].kind, __bim.highlights[0].visible, __bim.highlights[1].visible]") == ["edge", True, False]
+    phone.click("#measure")   # leaving the tool takes the highlight away
+    assert phone.evaluate("__bim.highlights.some((h) => h.visible)") is False
     assert not phone.errors, phone.errors

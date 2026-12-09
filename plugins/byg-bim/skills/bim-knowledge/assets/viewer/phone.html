@@ -114,6 +114,9 @@
 <script type="module">
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { Line2 } from "three/addons/lines/Line2.js";
+import { LineGeometry } from "three/addons/lines/LineGeometry.js";
+import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 
 // A read-only copy of the main model, made by `bim.py snapshot`: the page talks to no server. The data comes from the
@@ -156,6 +159,7 @@ function resize() {
   const r = view.getBoundingClientRect();
   if (!r.width || !r.height) return;
   renderer.setSize(r.width, r.height); camera.aspect = r.width / r.height; camera.updateProjectionMatrix();
+  for (const l of S.lines || []) l.material.resolution.set(r.width, r.height);
 }
 new ResizeObserver(resize).observe(view);
 
@@ -281,6 +285,7 @@ function aim(x, y) {
   ray.setFromCamera(ptr, camera);
   return r;
 }
+const faceNormal = (hit) => (hit.face ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld) : new THREE.Vector3(0, 1, 0));
 const visible = () => S.meshes.filter((m) => m.visible);
 // With the rest see-through, a tap goes through it to a selected element behind.
 const solid = (list) => (ghostOn() ? list.filter((m) => m.userData.info && S.selected.has(m.userData.info.tag)) : list);
@@ -290,7 +295,7 @@ function pick(x, y) {
   aim(x, y);
   const list = visible();
   const hit = ray.intersectObjects(solid(list), false)[0] || ray.intersectObjects(list, false)[0];
-  return hit ? { point: hit.point.clone(), kind: "face", info: hit.object.userData.info } : null;
+  return hit ? { point: hit.point.clone(), kind: "face", info: hit.object.userData.info, normal: faceNormal(hit) } : null;
 }
 
 // Measuring: the point snaps to the nearest corner within a finger's (or cursor's) reach on the screen, otherwise to
@@ -325,7 +330,7 @@ function snapIn(list, x, y, r, reach) {
       const da = off(a), db = off(b);
       if (da !== null && da <= reach) corners.push({ d: da, kind: "corner", point: a.clone(), mesh: m });
       if (db !== null && db <= reach) corners.push({ d: db, kind: "corner", point: b.clone(), mesh: m });
-      edges.push({ d, kind: "edge", point: onSeg.clone(), mesh: m });
+      edges.push({ d, kind: "edge", point: onSeg.clone(), mesh: m, a: a.clone(), b: b.clone() });
     }
   }
   const inSight = (c) => {
@@ -344,9 +349,9 @@ function snapIn(list, x, y, r, reach) {
     }).slice(0, 12);
   };
   const best = [...nearest(corners), ...nearest(edges)].find(inSight);
-  if (best) return { point: best.point, kind: best.kind, info: best.mesh.userData.info };
+  if (best) return { point: best.point, kind: best.kind, info: best.mesh.userData.info, a: best.a, b: best.b };
   const hit = ray.intersectObjects(list, false)[0];
-  return hit ? { point: hit.point.clone(), kind: "face", info: hit.object.userData.info } : null;
+  return hit ? { point: hit.point.clone(), kind: "face", info: hit.object.userData.info, normal: faceNormal(hit) } : null;
 }
 S.snap = snap;
 
@@ -409,16 +414,57 @@ function tap(x, y, touch) {
 }
 
 // ------------------------------------------------------------ measuring
-const line = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xea580c, depthTest: false }));
-line.renderOrder = 10; line.visible = false; line.frustumCulled = false; scene.add(line);
+// What is measured is the shortest distance between the two things that were picked: a corner is a point, an edge a
+// line and a face a plane. Two parallel edges give the distance straight across (not between the two spots the finger
+// hit), a corner and an edge the perpendicular to the edge, two parallel faces the distance between them. When the two
+// are not parallel (two edges or two faces at an angle, an edge that runs into a face) they meet or cross somewhere and
+// the shortest distance says nothing, so the measurement falls back to the two tapped points and says so.
+const PARALLEL = Math.cos(THREE.MathUtils.degToRad(1)), ACROSS = Math.sin(THREE.MathUtils.degToRad(1));
+const dirOf = (e) => e.b.clone().sub(e.a).normalize();
+const footOnLine = (pt, e) => { const d = dirOf(e); return e.a.clone().addScaledVector(d, pt.clone().sub(e.a).dot(d)); };
+const footOnPlane = (pt, f) => pt.clone().addScaledVector(f.normal, -pt.clone().sub(f.point).dot(f.normal));
+// The two end points of the measurement and whether it is the shortest distance (true) or just the tapped points.
+function ends(p, q) {
+  const foot = (pt, target) => (target.kind === "edge" ? footOnLine(pt, target) : footOnPlane(pt, target));
+  if (p.kind === "corner" && q.kind === "corner") return [p.point, q.point, true];
+  if (p.kind === "corner") return [p.point, foot(p.point, q), true];
+  if (q.kind === "corner") return [foot(q.point, p), q.point, true];
+  if (p.kind === "edge" && q.kind === "edge") {
+    return Math.abs(dirOf(p).dot(dirOf(q))) > PARALLEL ? [p.point, footOnLine(p.point, q), true] : [p.point, q.point, false];
+  }
+  if (p.kind === "face" && q.kind === "face") {
+    return Math.abs(p.normal.dot(q.normal)) > PARALLEL ? [p.point, footOnPlane(p.point, q), true] : [p.point, q.point, false];
+  }
+  const [edge, face] = p.kind === "edge" ? [p, q] : [q, p];
+  if (Math.abs(dirOf(edge).dot(face.normal)) > ACROSS) return [p.point, q.point, false];
+  return p.kind === "edge" ? [p.point, footOnPlane(p.point, q), true] : [footOnPlane(q.point, p), q.point, true];
+}
+S.ends = ends;
+
+// Fat lines (a 1 px line disappears on a phone): the measurement itself, and each picked edge lit up along its length.
+const fat = (width) => {
+  const l = new Line2(new LineGeometry(), new LineMaterial({ color: 0xea580c, linewidth: width, depthTest: false, transparent: true }));
+  l.renderOrder = 10; l.visible = false; l.frustumCulled = false; scene.add(l);
+  return l;
+};
+const line = fat(3);
+S.highlights = [fat(6), fat(6)];
+S.lines = [line, ...S.highlights];
+const between = (l, a, b) => { l.geometry.setPositions([...a.toArray(), ...b.toArray()]); l.visible = true; };
 function drawMeasure() {
-  line.visible = S.points.length === 2;
-  if (line.visible) line.geometry.setFromPoints(S.points.map((p) => p.point));
+  S.span = S.points.length === 2 ? ends(S.points[0], S.points[1]) : null;
+  line.visible = false;
+  if (S.span) between(line, S.span[0], S.span[1]);
+  S.highlights.forEach((h, i) => {
+    const p = S.mode === "measure" && S.points[i];
+    h.visible = false;
+    if (p && p.kind === "edge") between(h, p.a, p.b);
+  });
 }
 function distance() {
-  if (S.points.length < 2) return null;
-  const [a, b] = S.points.map((p) => p.point);   // glTF: metres, Y up
-  return { total: a.distanceTo(b), level: Math.hypot(b.x - a.x, b.z - a.z), vertical: Math.abs(b.y - a.y) };
+  if (!S.span) return null;
+  const [a, b, exact] = S.span;   // glTF: metres, Y up
+  return { total: a.distanceTo(b), level: Math.hypot(b.x - a.x, b.z - a.z), vertical: Math.abs(b.y - a.y), exact };
 }
 function place(el, v) {
   const p = v.clone().project(camera);
@@ -426,13 +472,12 @@ function place(el, v) {
   el.style.left = `${(p.x + 1) / 2 * view.clientWidth}px`; el.style.top = `${(1 - p.y) / 2 * view.clientHeight}px`;
 }
 function overlay() {
-  const on = S.mode === "measure";
-  if (on && S.points[0]) place($("dotA"), S.points[0].point); else $("dotA").hidden = true;
-  if (on && S.points[1]) place($("dotB"), S.points[1].point); else $("dotB").hidden = true;
+  const on = S.mode === "measure", at = S.span || S.points.map((p) => p.point);
+  if (on && at[0]) place($("dotA"), at[0]); else $("dotA").hidden = true;
+  if (on && at[1]) place($("dotB"), at[1]); else $("dotB").hidden = true;
   const d = on && distance();
-  if (d) { place($("mlabel"), S.points[0].point.clone().lerp(S.points[1].point, 0.5)); $("mlabel").textContent = mm(d.total); }
+  if (d) { place($("mlabel"), at[0].clone().lerp(at[1], 0.5)); $("mlabel").textContent = mm(d.total); }
   else $("mlabel").hidden = true;
-  line.visible = !!d;
 }
 
 // ------------------------------------------------------------ panel
@@ -448,7 +493,7 @@ const where = (p) => (p.info ? p.info.tag : "the model") + ` (${p.kind})`;
 function measureText() {
   const d = distance();
   return `Measured in the BIM model (${S.data.navn}, copy from ${S.data.bygget}): ${mm(d.total)} from ${where(S.points[0])} to ${where(S.points[1])}`
-    + ` – horizontal ${mm(d.level)}, vertical ${mm(d.vertical)}.`;
+    + ` – horizontal ${mm(d.level)}, vertical ${mm(d.vertical)}${d.exact ? ", shortest distance" : ", between the tapped points"}.`;
 }
 const chosen = () => Object.values(S.data.elementer).filter((e) => S.selected.has(e.tag));
 function elementText(items) {
@@ -456,20 +501,19 @@ function elementText(items) {
     + `${d.id && d.id !== d.tag ? `, spec element ${d.id}` : ""})`).join("; ");
 }
 
-const LOOSE = { face: "A point on a face is where your finger landed.",
-                edge: "A point on an edge is exactly on the edge, but along it where your finger landed." };
 function render() {
   if (S.mode === "measure") {
     const d = distance();
-    const loose = ["face", "edge"].filter((k) => S.points.some((p) => p.kind === k)).map((k) => LOOSE[k]);
+    const pair = S.points.map((p) => p.kind).join(" to ");
     panel.innerHTML = d ? `
       <div class="big">${mm(d.total)}</div>
       <dl><dt>Horizontal</dt><dd>${mm(d.level)}</dd><dt>Vertical</dt><dd>${mm(d.vertical)}</dd>
           <dt>From</dt><dd>${esc(where(S.points[0]))}</dd><dt>To</dt><dd>${esc(where(S.points[1]))}</dd></dl>
-      ${loose.length ? `<p class="warn">${loose.join(" ")} Tap close to a corner for an exact measurement.</p>` : ""}
+      ${d.exact ? `<p class="muted">Shortest distance, ${pair}.</p>`
+        : `<p class="warn">The ${S.points[0].kind} and the ${S.points[1].kind} are not parallel, so this is the distance between the two spots you tapped. Tap corners or parallel edges for an exact measurement.</p>`}
       <p class="muted">The measurement is the model's. Check the element's source before you cut to it.</p>`
       : `<h2>Measure a distance</h2><p>${S.points.length ? `First point: ${esc(where(S.points[0]))}. Tap the second point.` : "Tap the first point."}</p>
-         <p class="muted">The point snaps to the nearest corner, otherwise to the nearest edge. Zoom in to hit precisely.</p>`;
+         <p class="muted">The point snaps to the nearest corner, otherwise to the nearest edge, which lights up. Between two edges or two faces you get the shortest distance straight across.</p>`;
     return;
   }
   if (S.mode === "storeys") {
