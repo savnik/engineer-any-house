@@ -225,7 +225,7 @@ def main(argv):
     x = sp.add_parser("serve", help="lokal 3D-visning med live opdatering og klik-valg af elementer")
     x.add_argument("bim_dir", help="sagens bim-mappe (med model.yaml)"); x.add_argument("--port", type=int, default=8765)
     x.add_argument("--no-browser", action="store_true"); x.set_defaults(fn=_serve)
-    x = sp.add_parser("snapshot", help="hovedmodellen som telefonvisning i out/phone/ (offentliggøres med skill 'publish')")
+    x = sp.add_parser("snapshot", help="hovedmodellen og åbne forslag som telefonvisning i out/phone/ (offentliggøres med skill 'publish')")
     x.add_argument("bim_dir"); x.add_argument("--out"); x.add_argument("--single", action="store_true")
     x.set_defaults(fn=_snapshot)
     x = sp.add_parser("selection", help="de elementer, der er valgt i visningen (bim.py serve)")

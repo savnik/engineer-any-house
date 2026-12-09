@@ -29,8 +29,9 @@ Kør altid med:  python3 bim.py <kommando> ...   (scriptet skifter selv til sit 
                                            Tavlens grupper, RCD'er og kabellængder i el.py's tavleformat (til
                                            el.py panel og electrical-knowledge/scripts/diagram.py)
   snapshot <sagsmappe>/bim [--out <mappe>] [--single]
-                                           Hovedmodellen som telefonvisning i out/phone/ (index.html og model.json;
-                                           --single: én index.html) – offentliggøres med skill 'publish'
+                                           Hovedmodellen og åbne forslag som telefonvisning i out/phone/ (index.html,
+                                           model.json og proposal-<navn>.json pr. forslag; --single: én index.html)
+                                           – offentliggøres med skill 'publish'
   info  <fil.ifc>                          Overblik over en (fremmed) model
   show  <fil.ifc> <id|GlobalId|#step>      Ét element: attributter, egenskaber, materiale, placering
   measure <fil.ifc|model.yaml> <id> [<id2>] | --space <navn> | --storey <navn>

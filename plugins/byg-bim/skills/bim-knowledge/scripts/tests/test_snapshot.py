@@ -1,4 +1,5 @@
-"""The phone snapshot (bim.py snapshot): the files it writes, and the reminder a merge prints once it is published.
+"""The phone snapshot (bim.py snapshot): the files it writes for the main model and each open proposal, and the
+reminder a merge or a new proposal prints once it is published.
 
 The page itself is tested in a real browser at phone size, with touch (skipped when Playwright is not installed; CI job
 `viewer`). It loads three.js from jsdelivr, so it needs the net.
@@ -14,10 +15,15 @@ import threading
 import pytest
 
 from test_parallel import _case, _proposal  # noqa: E402
-from bimlib.merge import merge  # noqa: E402
+from bimlib.merge import create, merge  # noqa: E402
 from bimlib.snapshot import PUBLISHED, snapshot  # noqa: E402
 
 LOAD_TIMEOUT = 90_000   # ms: three.js from the CDN and SwiftShader WebGL are slow on a CI runner
+# A proposal with one of each: a moved wall (changed, and the rooms beside it), a new wall, a demolished wall and a
+# deleted door.
+KITCHEN = ("vaegge:\n  - {id: S-IV1, punkter: [[5600, 300], [5600, 8200]]}\n"
+           "  - {id: S-IV3, etage: S, type: IV-let, punkter: [[5600, 6000], [9700, 6000]], kilde: B, status: ny}\n"
+           "nedrives: [S-IV2]\nslet: [S-D2]\n")
 
 
 def test_snapshot_writes_page_model_and_element_data(tmp_path, capsys):
@@ -30,7 +36,9 @@ def test_snapshot_writes_page_model_and_element_data(tmp_path, capsys):
     assert data["navn"] == tmp_path.name and set(data["etager"]) == {"K", "S", "1"} and data["byggefejl"] == 0
     wall = next(e for e in data["elementer"].values() if e["tag"] == "K-YV.1")
     assert wall["id"] == "K-YV" and wall["maengder"]["Length"] == 10000.0 and "kilde: D" in wall["spec"]
-    assert "ikke offentliggjort endnu" in capsys.readouterr().out
+    assert data["forslag"] == [] and data["udeladt"] == []
+    text = capsys.readouterr().out
+    assert "ikke offentliggjort endnu" in text and "forslag: ingen åbne" in text
     assert not (h.parent / "selection.json").exists() and not (h.parent / "out" / "viewer").exists()
 
 
@@ -43,6 +51,60 @@ def test_single_file_snapshot_inlines_the_data(tmp_path):
     data = json.loads(re.search(r'<script type="application/json" id="bim-data">(.*?)</script>', html, re.S).group(1))
     assert any(e["tag"] == "K-YV.1" for e in data["elementer"].values())
     assert base64.b64decode(data["glb"])[:4] == b"glTF"
+
+
+def test_snapshot_takes_each_open_proposal_with_its_diff(tmp_path, capsys):
+    h = _case(tmp_path)
+    _proposal(h, "køkken 2", KITCHEN)
+    _proposal(h, "bad", "vaegge:\n  - {id: S-IV2, kilde: B}\n")
+    gone = h.parent / "proposals" / "withdrawn"
+    gone.mkdir()
+    (h.parent / "proposals" / "bad.yaml").rename(gone / "bad.yaml")          # a withdrawn proposal is not open
+    out = h.parent / "out" / "phone"
+    out.mkdir(parents=True)
+    (out / "proposal-old.json").write_text("{}", encoding="utf-8")           # from a proposal that is gone
+    assert snapshot(h.parent) == 0
+    assert {p.name for p in out.iterdir()} == {"index.html", "model.json", "proposal-k_kken_2.json"}
+    main = json.loads((out / "model.json").read_text(encoding="utf-8"))
+    assert main["forslag"] == [{"navn": "køkken 2", "elementer": main["forslag"][0]["elementer"], "byggefejl": 0,
+                                "aendringer": {"ny": 1, "aendret": 4, "nedrives": 1, "fjernet": 1},
+                                "fil": "proposal-k_kken_2.json"}]
+    assert any(e["tag"] == "S-D2" for e in main["elementer"].values())       # the main model is still the main model
+    prop = json.loads((out / "proposal-k_kken_2.json").read_text(encoding="utf-8"))
+    assert base64.b64decode(prop["glb"])[:4] == b"glTF" and prop["navn"] == "køkken 2"
+    tags = {k: [e["tag"] for e in v] for k, v in prop["diff"].items()}
+    assert tags["ny"] == ["S-IV3"] and tags["nedrives"] == ["S-IV2"] and tags["fjernet"] == ["S-D2"] and "S-IV1" in tags["aendret"]
+    assert prop["diff"]["ny"][0] == {"tag": "S-IV3", "klasse": "IfcWall", "etage": "S"}
+    new = next(e for e in prop["elementer"].values() if e["tag"] == "S-IV3")
+    assert new["maengder"]["Length"] == 4036.0 and "kilde: B" in new["spec"]
+    assert not any(e["tag"] == "S-D2" for e in prop["elementer"].values())
+    assert "forslag med: køkken 2 (1 nye, 4 ændrede, 1 nedrives, 1 fjernede)" in capsys.readouterr().out
+
+
+def test_a_proposal_that_can_not_be_built_is_left_out_and_named(tmp_path, capsys):
+    h = _case(tmp_path)
+    _proposal(h, "good", "vaegge:\n  - {id: S-IV2, kilde: B}\n")
+    _proposal(h, "broken", "vaegge: 7\n")
+    assert snapshot(h.parent) == 0
+    out = h.parent / "out" / "phone"
+    assert {p.name for p in out.iterdir()} == {"index.html", "model.json", "proposal-good.json"}
+    main = json.loads((out / "model.json").read_text(encoding="utf-8"))
+    assert [p["navn"] for p in main["forslag"]] == ["good"] and [p["navn"] for p in main["udeladt"]] == ["broken"]
+    text = capsys.readouterr().out
+    assert "forslag med: good" in text and "forslag UDELADT: broken kan ikke bygges" in text and "SNAPSHOT-FEJL" not in text
+
+
+def test_single_file_snapshot_inlines_the_proposals_too(tmp_path):
+    h = _case(tmp_path)
+    _proposal(h, "kitchen", KITCHEN)
+    out = tmp_path / "one"
+    assert snapshot(h.parent, out, single=True) == 0
+    assert [p.name for p in out.iterdir()] == ["index.html"]
+    html = (out / "index.html").read_text(encoding="utf-8")
+    data = json.loads(re.search(r'<script type="application/json" id="bim-data">(.*?)</script>', html, re.S).group(1))
+    (entry,) = data["forslag"]
+    assert "fil" not in entry and base64.b64decode(entry["data"]["glb"])[:4] == b"glTF"
+    assert [e["tag"] for e in entry["data"]["diff"]["ny"]] == ["S-IV3"]
 
 
 def test_snapshot_of_a_broken_model_writes_nothing(tmp_path, capsys):
@@ -60,15 +122,19 @@ def test_merge_reminds_about_a_published_snapshot(tmp_path, capsys):
     (h.parent / PUBLISHED).write_text('{"url": "https://claude.ai/x"}', encoding="utf-8")
     assert merge(_proposal(h, "b", "vaegge:\n  - {id: S-IV1, kilde: B}\n")) == 0
     assert "TELEFONVISNING" in capsys.readouterr().out
+    # A new proposal is not on the phone until the copy is updated.
+    assert create(h, "c") == 0
+    assert "TELEFONVISNING: forslaget c" in capsys.readouterr().out
 
 
 # ------------------------------------------------------------------ the page on a phone
-@pytest.fixture(params=["files", "single"])
-def phone(tmp_path, request):
+def _open(tmp_path, single, proposal=None):
     sync_api = pytest.importorskip("playwright.sync_api")
     h = _case(tmp_path)
+    if proposal:
+        _proposal(h, "kitchen", proposal)
     out = tmp_path / "site"
-    assert snapshot(h.parent, out, single=request.param == "single") == 0
+    assert snapshot(h.parent, out, single=single) == 0
     handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(out))
     handler.log_message = lambda *a: None
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
@@ -89,6 +155,16 @@ def phone(tmp_path, request):
     server.server_close()
 
 
+@pytest.fixture(params=["files", "single"])
+def phone(tmp_path, request):
+    yield from _open(tmp_path, request.param == "single")
+
+
+@pytest.fixture(params=["files", "single"])
+def phone_with_proposal(tmp_path, request):
+    yield from _open(tmp_path, request.param == "single", KITCHEN)
+
+
 def _tap_until(pg, done):
     box = pg.locator("#view canvas").bounding_box()
     for fx, fy in [(0.5, 0.5), (0.45, 0.55), (0.55, 0.45), (0.4, 0.4), (0.6, 0.6), (0.5, 0.35), (0.5, 0.65)]:
@@ -101,6 +177,8 @@ def _tap_until(pg, done):
 
 def test_phone_page_shows_the_model_and_a_tap_shows_the_element(phone):
     assert phone.inner_text("#name") and "Copy from" in phone.inner_text("#built")
+    # Without proposals there is no model picker and no badge.
+    assert not phone.is_visible("#modelbar") and not phone.is_visible("#badge")
     # glTF is in metres: the 10,000 mm cellar wall is 10 m long.
     assert phone.evaluate("""(() => { const THREE_box = __bim.meshes.filter((m) => m.userData.info?.tag === 'K-YV.1')
         .map((m) => { m.geometry.computeBoundingBox(); return m.geometry.boundingBox; })[0];
@@ -301,3 +379,53 @@ def test_the_view_does_not_freeze_on_a_lost_finger_or_an_error_in_a_frame(phone)
     phone.wait_for_timeout(300)
     assert phone.evaluate("__bim.frames") > frames and "view error: boom" in phone.inner_text("#built")
     assert drag()
+
+
+def test_a_proposal_is_shown_marked_and_as_not_approved(phone_with_proposal):
+    pg = phone_with_proposal
+    colours = """(() => { const hex = (tag, from) => [...new Set((from || __bim.meshes).filter((m) => m.visible && m.userData.info?.tag === tag)
+        .map((m) => (m.material.emissive.getHex() || m.material.color.getHex()).toString(16)))].join(); return {
+        ny: hex('S-IV3'), aendret: hex('S-IV1'), nedrives: hex('S-IV2'), fjernet: hex('S-D2', __bim.old), gammel: hex('S-IV1', __bim.old) }; })()"""
+    # The page opens in the main model, with the picker to the proposal.
+    assert pg.is_visible("#modelbar") and not pg.is_visible("#badge") and pg.input_value("#model") == "hovedmodel"
+    assert pg.evaluate("[__bim.model, __bim.meshes.some((m) => m.userData.info?.tag === 'S-IV3'), __bim.old.length]") == ["hovedmodel", False, 0]
+    assert "kitchen (not approved)" in pg.inner_text("#model")
+    pg.select_option("#model", "kitchen")
+    pg.wait_for_function("__bim.model === 'kitchen' && __bim.ready", timeout=LOAD_TIMEOUT)
+    # Which model, and that it is not approved: on the model, in the top bar and in the details.
+    assert pg.is_visible("#badge") and pg.inner_text("#badge") == "Proposal kitchen · not approved"
+    assert "Proposal kitchen (not approved)" in pg.inner_text("#built")
+    assert "Not approved" in pg.inner_text("#unapproved") and "Proposal kitchen" in pg.inner_text("#panel h2")
+    box = pg.evaluate("(() => { const b = document.getElementById('badge').getBoundingClientRect(), v = document.getElementById('view').getBoundingClientRect(); return [b.left >= v.left, b.right <= v.right, b.top >= v.top]; })()")
+    assert box == [True, True, True]
+    # The marking: new green, changed orange, to be demolished red, and from the main model the removed door and the
+    # old place of the moved wall in red.
+    assert pg.evaluate(colours) == {"ny": "16a34a", "aendret": "d97706", "nedrives": "dc2626", "fjernet": "dc2626", "gammel": "dc2626"}
+    text = pg.inner_text("#changes")
+    assert "New (1)" in text and "To be demolished (1)" in text and "Removed (1)" in text and "Changed (4)" in text
+    # Read-only: nothing to approve, review or send.
+    assert not pg.evaluate("[...document.querySelectorAll('button, a')].some((b) => /approve|review/i.test(b.textContent + (b.getAttribute('aria-label') || '')))")
+    assert pg.evaluate("[...document.querySelectorAll('button')].filter((x) => !x.closest('#tools')).length") == 0
+    # A line in the list selects the element; its data is the proposal's, and the copied text names the proposal.
+    pg.click("#changes details:first-of-type summary")
+    pg.click("#changes a[data-tag='S-IV3']")
+    assert pg.evaluate("[...__bim.selected]") == ["S-IV3"] and "S-IV3" in pg.inner_text("#panel h2")
+    assert "new in this proposal" in pg.inner_text("#panel") and "4,036 mm" in pg.inner_text("#panel")
+    # Highlight: the unchanged parts turn see-through, the changes stay.
+    pg.click("#ghost")
+    assert pg.evaluate("__bim.meshes.filter((m) => m.material.opacity < 0.2).length") > 100
+    assert pg.evaluate("__bim.meshes.filter((m) => m.userData.info?.tag === 'S-IV1').every((m) => m.material.opacity === 1)")
+    pg.click("#undo")
+    # Measuring works in the proposal: the new wall's dimensions.
+    pg.click("#measure")
+    assert "S-IV3 dimensions" in pg.inner_text("#panel h2")
+    pg.click("#measure")
+    # Back to the main model: no marks, no badge, and the door is there again.
+    pg.select_option("#model", "hovedmodel")
+    pg.wait_for_function("__bim.model === 'hovedmodel' && __bim.ready")
+    assert not pg.is_visible("#badge") and "Proposal" not in pg.inner_text("#built") and not pg.is_visible("#unapproved")
+    assert pg.evaluate("[__bim.old.length, Object.keys(__bim.kind).length, __bim.selected.size]") == [0, 0, 0]
+    assert pg.evaluate("__bim.meshes.some((m) => m.userData.info?.tag === 'S-D2') && !__bim.meshes.some((m) => m.userData.info?.tag === 'S-IV3')")
+    assert pg.evaluate("__bim.meshes.every((m) => m.material === m.userData.base)")
+    _tap_until(pg, "__bim.selected.size === 1")   # the main model takes taps as before
+    assert not pg.errors, pg.errors
