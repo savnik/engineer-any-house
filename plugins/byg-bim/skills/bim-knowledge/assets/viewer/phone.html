@@ -250,9 +250,10 @@ function applyStyles() {
 // The second bar holds what can be done right now: with the selection, with a finished measurement, and undo.
 function syncActions() {
   const measured = S.mode === "measure" && S.points.length === 2, picked = S.mode !== "measure" && S.selected.size > 0;
-  const what = measured ? "Copy the measurement" : "Copy to the chat";
+  const sized = S.mode === "measure" && !!S.from && !measured;
+  const what = measured ? "Copy the measurement" : sized ? "Copy the dimensions" : "Copy to the chat";
   $("copy").setAttribute("aria-label", what); $("copy").title = what;
-  $("copy").hidden = !(measured || picked);
+  $("copy").hidden = !(measured || picked || sized);
   $("hidesel").hidden = !picked;
   $("again").hidden = !measured;
   $("undo").hidden = !undo.length;
@@ -406,7 +407,8 @@ function tap(x, y, touch) {
   lastTap = { x, y, t: now };
   if (S.mode === "measure") {
     if (!hit) return;
-    if (S.points.length >= 2) S.points = [];
+    if (S.from) S.points = [S.from];          // every tap measures from the element's centre to the new edge or face
+    else if (S.points.length >= 2) S.points = [];
     S.points.push(hit);
     drawMeasure(); render(); syncActions();
     return;
@@ -435,9 +437,10 @@ const footOnPlane = (pt, f) => pt.clone().addScaledVector(f.normal, -pt.clone().
 // The two end points of the measurement and whether it is the shortest distance (true) or just the tapped points.
 function ends(p, q) {
   const foot = (pt, target) => (target.kind === "edge" ? footOnLine(pt, target) : footOnPlane(pt, target));
-  if (p.kind === "corner" && q.kind === "corner") return [p.point, q.point, true];
-  if (p.kind === "corner") return [p.point, foot(p.point, q), true];
-  if (q.kind === "corner") return [foot(q.point, p), q.point, true];
+  const isPoint = (x) => x.kind === "corner" || x.kind === "centre";
+  if (isPoint(p) && isPoint(q)) return [p.point, q.point, true];
+  if (isPoint(p)) return [p.point, foot(p.point, q), true];
+  if (isPoint(q)) return [foot(q.point, p), q.point, true];
   if (p.kind === "edge" && q.kind === "edge") {
     return Math.abs(dirOf(p).dot(dirOf(q))) > PARALLEL ? [p.point, footOnLine(p.point, q), true] : [p.point, q.point, false];
   }
@@ -459,9 +462,14 @@ const fat = (width) => {
 const line = fat(3);
 S.highlights = [fat(6), fat(6)];
 S.lines = [line, ...S.highlights];
+// The box around the element the measuring starts from (see setMode).
+const boxLine = new THREE.Box3Helper(new THREE.Box3(), 0xea580c);
+boxLine.material.depthTest = false; boxLine.material.transparent = true; boxLine.renderOrder = 9; boxLine.visible = false; scene.add(boxLine);
 const between = (l, a, b) => { l.geometry.setPositions([...a.toArray(), ...b.toArray()]); l.visible = true; };
 function drawMeasure() {
   S.span = S.points.length === 2 ? ends(S.points[0], S.points[1]) : null;
+  boxLine.visible = S.mode === "measure" && !!S.from;
+  if (boxLine.visible) boxLine.box.copy(S.from.box);
   line.visible = false;
   if (S.span) between(line, S.span[0], S.span[1]);
   S.highlights.forEach((h, i) => {
@@ -492,7 +500,14 @@ function overlay() {
 // ------------------------------------------------------------ panel
 function setMode(mode) {
   S.mode = S.mode === mode ? "info" : mode;
-  if (S.mode !== "measure") S.points = [];
+  S.points = []; S.from = null;
+  // Measuring with one element selected starts from that element: its dimensions are shown, and a tap on an edge or a
+  // face gives the shortest distance to it from the element's centre.
+  if (S.mode === "measure" && S.selected.size === 1) {
+    const info = chosen()[0], box = new THREE.Box3();
+    for (const m of S.meshes) if (m.userData.info && m.userData.info.tag === info.tag) box.expandByObject(m);
+    if (!box.isEmpty()) { S.from = { kind: "centre", point: box.getCenter(new THREE.Vector3()), info, box }; S.points = [S.from]; }
+  }
   $("measure").setAttribute("aria-pressed", S.mode === "measure");
   $("storeybtn").setAttribute("aria-pressed", S.mode === "storeys");
   drawMeasure(); render(); syncActions();
@@ -503,6 +518,16 @@ function measureText() {
   const d = distance();
   return `Measured in the BIM model (${S.data.navn}, copy from ${S.data.bygget}): ${mm(d.total)} from ${where(S.points[0])} to ${where(S.points[1])}`
     + ` – horizontal ${mm(d.level)}, vertical ${mm(d.vertical)}${d.exact ? ", shortest distance" : ", between the tapped points"}.`;
+}
+// The box around the element along the model's axes, in mm: the two horizontal sides (longest first) and the height.
+function overall(box) {
+  const v = box.getSize(new THREE.Vector3()), flat = [v.x, v.z].sort((a, b) => b - a);
+  return [...flat, v.y].map((m) => num(Math.round(m * 1000), 0)).join(" × ") + " mm";
+}
+function sizeText() {
+  const d = S.from.info, q = d.maengder || {};
+  const parts = QTO.filter(([k]) => typeof q[k] === "number").map(([k, label, unit]) => `${label.toLowerCase()} ${unit === "mm" ? num(q[k], 0) : num(q[k], 2)} ${unit}`);
+  return `Dimensions of ${d.tag} in the BIM model (${S.data.navn}, copy from ${S.data.bygget}): ` + [...parts, `overall size ${overall(S.from.box)}`].join(", ") + ".";
 }
 const chosen = () => Object.values(S.data.elementer).filter((e) => S.selected.has(e.tag));
 function elementText(items) {
@@ -520,7 +545,14 @@ function render() {
           <dt>From</dt><dd>${esc(where(S.points[0]))}</dd><dt>To</dt><dd>${esc(where(S.points[1]))}</dd></dl>
       ${d.exact ? `<p class="muted">Shortest distance, ${pair}.</p>`
         : `<p class="warn">The ${S.points[0].kind} and the ${S.points[1].kind} are not parallel, so this is the distance between the two spots you tapped. Tap corners or parallel edges for an exact measurement.</p>`}
+      ${S.from ? '<p class="muted">Tap another edge or face to measure to that one instead.</p>' : ""}
       <p class="muted">The measurement is the model's. Check the element's source before you cut to it.</p>`
+      : S.from ? `
+      <h2>${esc(S.from.info.tag)} dimensions</h2>
+      ${quantities(S.from.info.maengder || {})}
+      <dl><dt>Overall size</dt><dd>${overall(S.from.box)}</dd></dl>
+      <p class="muted">Overall size is the box around the element along the model's axes: the two horizontal sides and the height.</p>
+      <p>Tap an edge or a face to measure the shortest distance to it from the centre of ${esc(S.from.info.tag)}.</p>`
       : `<h2>Measure a distance</h2><p>${S.points.length ? `First point: ${esc(where(S.points[0]))}. Tap the second point.` : "Tap the first point."}</p>
          <p class="muted">The point snaps to the nearest corner, otherwise to the nearest edge, which lights up. Between two edges or two faces you get the shortest distance straight across.</p>`;
     return;
@@ -559,8 +591,8 @@ async function copy(text, btn) {
   catch { btn.textContent = "Could not copy"; }
   setTimeout(() => { btn.innerHTML = icon("copy"); }, 1400);
 }
-$("copy").onclick = () => copy(S.mode === "measure" ? measureText() : elementText(chosen()), $("copy"));
-$("again").onclick = () => { S.points = []; drawMeasure(); render(); syncActions(); };
+$("copy").onclick = () => copy(S.mode !== "measure" ? elementText(chosen()) : S.span ? measureText() : sizeText(), $("copy"));
+$("again").onclick = () => { S.points = []; S.from = null; drawMeasure(); render(); syncActions(); };
 $("hidesel").onclick = () => hideSelected();
 function hideSelected() { record(() => { for (const t of S.selected) S.hidden.add(t); S.selected.clear(); }); }
 panel.addEventListener("change", (e) => {

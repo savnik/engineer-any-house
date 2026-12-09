@@ -244,3 +244,27 @@ def test_a_tap_on_the_selected_element_deselects_it(phone):
     phone.wait_for_timeout(500)
     assert phone.evaluate("[...__bim.selected]") == tag
     assert not phone.errors, phone.errors
+
+
+def test_measuring_with_an_element_selected_starts_from_that_element(phone):
+    box = phone.locator("#view canvas").bounding_box()
+    phone.touchscreen.tap(box["x"] + box["width"] * 0.5, box["y"] + box["height"] * 0.5)
+    phone.wait_for_timeout(500)
+    tag = phone.evaluate("[...__bim.selected][0]")
+    phone.click("#measure")
+    # Its dimensions come first, and it is marked in the model.
+    assert f"{tag} dimensions" in phone.inner_text("#panel h2") and "Overall size" in phone.inner_text("#panel")
+    assert phone.evaluate("[__bim.points.length, __bim.points[0].kind, __bim.from.info.tag]") == [1, "centre", tag]
+    assert phone.get_attribute("#copy", "aria-label") == "Copy the dimensions" and phone.is_visible("#copy")
+    # A tap on an edge or a face: the shortest distance to it from the element's centre. The next tap measures to that instead.
+    for fx, fy in [(0.5, 0.7), (0.4, 0.62)]:
+        phone.touchscreen.tap(box["x"] + box["width"] * fx, box["y"] + box["height"] * fy)
+        phone.wait_for_timeout(500)
+        got = phone.evaluate("""(() => { const [a, b, exact] = __bim.span, p = __bim.points;
+            return { n: p.length, from: p[0].kind, exact, atCentre: a.distanceTo(__bim.from.point) < 1e-9,
+                     mm: Math.round(a.distanceTo(b) * 1000) }; })()""")
+        assert got["n"] == 2 and got["from"] == "centre" and got["exact"] and got["atCentre"]
+        assert int(re.sub(r"\D", "", phone.inner_text("#mlabel"))) == got["mm"] and f"{tag} (centre)" in phone.inner_text("#panel")
+    phone.click("#again")   # a plain two-point measurement again
+    assert phone.evaluate("[__bim.points.length, __bim.from]") == [0, None]
+    assert not phone.errors, phone.errors
