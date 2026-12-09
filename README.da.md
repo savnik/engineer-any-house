@@ -17,7 +17,7 @@ Eksempelhuset fra repoet, bygget og regnet af værktøjerne i CI. Klik på et bi
 
 ### På telefonen
 
-`/byg-bim:publish` lægger en kopi af sagens BIM-model i din Claude-app som én privat Artifact og opdaterer den samme efter hver flettet ændring, så modellen er med på pladsen, også når computeren er slukket. Én finger drejer, to fingre zoomer og flytter. Tryk på en bygningsdel for at se dens mål, kilde og linje i modellen. Målebåndet måler den korteste afstand mellem hjørner, kanter og flader med fang, og er en bygningsdel valgt, viser det dens mål og måler fra dens midte. Klik på billedet for at prøve det med eksempelhuset. Sidens tekst er engelsk.
+`/byg-bim:publish` lægger en kopi af sagens BIM-model i din Claude-app som én privat Artifact og opdaterer den samme efter hver flettet ændring, så modellen er med på pladsen, også når computeren er slukket. Åbne forslag er med og vælges på siden, markeret som ikke godkendt og med nyt, ændret og fjernet i farver. Én finger drejer, to fingre zoomer og flytter. Tryk på en bygningsdel for at se dens mål, kilde og linje i modellen. Målebåndet måler den korteste afstand mellem hjørner, kanter og flader med fang, og er en bygningsdel valgt, viser det dens mål og måler fra dens midte. Klik på billedet for at prøve det med eksempelhuset. Sidens tekst er engelsk.
 
 <a href="https://savnik.github.io/engineer-any-house/phone/"><img src="docs/img/phone.png" alt="Eksempelhuset i telefonvisningen: en væg er valgt, og målebåndet måler fra dens midte til et hjørne" width="300"></a>
 

@@ -32,7 +32,7 @@ One example house from the repository, built and computed by the tools in CI. Th
 
 ### On the phone
 
-`/byg-bim:publish` puts a copy of a case's BIM model in your Claude app as one private artifact and updates that same one after each merged change, so the model is with you on site even when the computer is off. One finger rotates, two fingers zoom and move. Tap a building part for its dimensions, source and model line. The tape measures the shortest distance between corners, edges and faces with snap, and with a part selected it shows that part's dimensions and measures from its centre. Click the picture to try it with the example house.
+`/byg-bim:publish` puts a copy of a case's BIM model in your Claude app as one private artifact and updates that same one after each merged change, so the model is with you on site even when the computer is off. Open proposals come along: pick one on the page to see it marked as not approved, with what it adds, changes and removes in colour. One finger rotates, two fingers zoom and move. Tap a building part for its dimensions, source and model line. The tape measures the shortest distance between corners, edges and faces with snap, and with a part selected it shows that part's dimensions and measures from its centre. Click the picture to try it with the example house.
 
 <a href="https://savnik.github.io/engineer-any-house/phone/"><img src="docs/img/phone.png" alt="The example house in the phone view: a wall is selected and the tape measures from its centre to a tapped corner" width="300"></a>
 

@@ -371,6 +371,10 @@ def create(main, name, note=None, out=None) -> int:
         encoding="utf-8")
     print(f"OPRETTET {path}")
     print(f"  basis {main.name} ({_sha(main)[:12]}); version gemt i history/")
+    if not out:
+        from .snapshot import stale_notice
+        if (notice := stale_notice(main, name)):
+            print(notice)
     return 0
 
 

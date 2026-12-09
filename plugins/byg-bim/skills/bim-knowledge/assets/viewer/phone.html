@@ -11,10 +11,12 @@
      and the details below that – the page scrolls down to them. The model's box never changes size, so a tap can
      not move a button under the finger. On a wide screen the buttons and details sit beside the model.
      The page's text is English by the owner's choice (the plugin's other user-facing text is Danish); values from the
-     model (storey names, status, the spec line) are shown as they are. */
+     model (storey names, status, the spec line, proposal names) are shown as they are.
+     With open proposals in the copy there is a model picker above the buttons, and while a proposal is shown a badge
+     on the model says which one and that it is not approved. */
   :root {
     --bg:#eef0ee; --panel:#ffffff; --line:#d3d8d4; --ink:#161a18; --muted:#5d6661; --accent:#0b6bcb; --accent-ink:#ffffff;
-    --measure:#c2410c; --warn:#9a3412; --chip:#e6eae7;
+    --measure:#c2410c; --warn:#9a3412; --chip:#e6eae7; --new:#15803d; --changed:#b45309; --gone:#b91c1c;
     --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
     --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
     color-scheme: light;
@@ -69,6 +71,19 @@
   #storeys { display:flex; flex-direction:column; }
   #storeys label { display:flex; align-items:center; gap:10px; min-height:44px; }
   #storeys input { width:22px; height:22px; }
+  #modelbar { align-items:center; flex-wrap:nowrap; }
+  #modelbar label { color:var(--muted); flex:none; }
+  select { font:inherit; color:var(--ink); background:var(--panel); border:1px solid var(--line); border-radius:10px;
+           min-height:44px; padding:8px 10px; flex:1 1 auto; min-width:0; max-width:100%; }
+  select:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  #badge { position:absolute; left:8px; top:8px; max-width:calc(100% - 16px); background:var(--gone); color:#fff; font-weight:700;
+           font-size:13px; padding:4px 10px; border-radius:8px; pointer-events:none; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .sq { display:inline-block; width:11px; height:11px; border-radius:3px; margin-right:7px; }
+  .k-ny { background:var(--new); } .k-aendret { background:var(--changed); } .k-nedrives, .k-fjernet { background:var(--gone); }
+  .chip.kind { color:#fff; font-weight:600; }
+  #changes details { border-top:1px solid var(--line); }
+  #changes summary { min-height:44px; display:flex; align-items:center; cursor:pointer; font-weight:600; }
+  #changes a { display:flex; align-items:center; min-height:40px; padding:0 4px 0 18px; color:var(--ink); text-decoration:none; overflow-wrap:anywhere; }
   [hidden] { display:none !important; }
   @media (min-width: 800px) {
     body { overflow:hidden; }
@@ -91,9 +106,11 @@
   <header><h1 id="name">BIM model</h1><span id="built">Loading the model …</span></header>
   <div id="view">
     <div class="dot" id="dotA" hidden></div><div class="dot" id="dotB" hidden></div><div id="mlabel" hidden></div>
+    <div id="badge" hidden></div>
   </div>
   <div id="side">
     <div id="tools">
+      <div class="bar" id="modelbar" hidden><label for="model">Model</label><select id="model"></select></div>
       <div class="bar">
         <button id="fit" type="button" data-icon="fit" aria-label="Show the whole model" title="Show the whole model"></button>
         <button id="measure" type="button" data-icon="ruler" aria-pressed="false" aria-label="Measure a distance" title="Measure a distance"></button>
@@ -120,9 +137,11 @@ import { LineGeometry } from "three/addons/lines/LineGeometry.js";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 
-// A read-only copy of the main model, made by `bim.py snapshot`: the page talks to no server. The data comes from the
-// file beside the page (model.json) or, in a single-file snapshot, from the script element above. The model itself is
-// in the data as base64 glTF.
+// A read-only copy of the case's models, made by `bim.py snapshot`: the page talks to no server. The main model comes
+// from the file beside the page (model.json) or, in a single-file snapshot, from the script element above; the model
+// itself is in the data as base64 glTF. An open proposal has its own file (listed in model.json as `forslag`), fetched
+// when it is chosen in the model picker, with what it changes against the main model. A proposal is only shown – it
+// is approved at the computer.
 const $ = (id) => document.getElementById(id);
 // Icons stand alone where the picture says it (fit, measure, storeys, copy, hide, undo); the rest keep their words.
 const ICON = {
@@ -148,8 +167,10 @@ const camera = new THREE.PerspectiveCamera(45, 1, 0.05, 5000);
 const controls = new OrbitControls(camera, renderer.domElement);   // one finger: rotate; two fingers: zoom and move
 controls.enableDamping = true; controls.dampingFactor = 0.25; controls.rotateSpeed = 0.9; controls.screenSpacePanning = true;
 
+const MAIN = "hovedmodel";
 const S = window.__bim = { camera, controls, data: null, root: null, meshes: [], selected: new Set(), hidden: new Set(),
-                           hiddenStoreys: new Set(), ghost: false, mode: "info", points: [], size: 10, ready: false };
+                           hiddenStoreys: new Set(), ghost: false, mode: "info", points: [], size: 10, ready: false,
+                           model: MAIN, models: {}, kind: {}, diff: null, old: [] };
 
 function theme() { scene.background = new THREE.Color(getComputedStyle(document.documentElement).getPropertyValue("--bg").trim()); }
 theme();
@@ -180,44 +201,128 @@ function quantities(q) {
 }
 
 // ------------------------------------------------------------ loading
-async function readData() {
-  const inline = $("bim-data");
-  let data;
-  if (inline) data = JSON.parse(inline.textContent);
-  else {
-    const r = await fetch("model.json");
-    if (!r.ok) throw new Error(`model.json: ${r.status}`);
-    data = await r.json();
-  }
+async function fetchJson(file) {
+  const r = await fetch(file);
+  if (!r.ok) throw new Error(`${file}: ${r.status}`);
+  return r.json();
+}
+// One model ready to show: its data, its scene and its meshes, each mesh with the element it belongs to.
+async function parse(data) {
   const raw = atob(data.glb), bytes = new Uint8Array(raw.length);
   for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
   delete data.glb;
-  return [data, bytes.buffer];
-}
-
-async function start() {
-  const [data, glb] = await readData();
-  const gltf = await new GLTFLoader().parseAsync(glb, "");
-  S.data = data; S.root = gltf.scene;
-  S.root.traverse((o) => {
+  const gltf = await new GLTFLoader().parseAsync(bytes.buffer, ""), meshes = [];
+  gltf.scene.traverse((o) => {
     if (!o.isMesh) return;
     let info = null;
     for (let x = o; x && !info; x = x.parent) info = data.elementer[x.name] || null;
-    o.userData.info = info; o.userData.base = o.material; S.meshes.push(o);
+    o.userData.info = info; o.userData.base = o.material; meshes.push(o);
   });
-  scene.add(S.root);
-  $("name").textContent = data.navn || "BIM-model";
-  const built = new Date(data.bygget);
-  S.builtText = `Copy from ${built.toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })}`
-    + (data.byggefejl ? ` · ${data.byggefejl} build errors` : "");
-  note("");
+  gltf.scene.updateMatrixWorld(true);
+  return { data, root: gltf.scene, meshes };
+}
+
+async function start() {
+  const inline = $("bim-data");
+  const main = await parse(inline ? JSON.parse(inline.textContent) : await fetchJson("model.json"));
+  S.main = main.data; S.models[MAIN] = main;
+  S.proposals = main.data.forslag || [];
+  $("name").textContent = main.data.navn || "BIM-model";
+  const left = main.data.udeladt || [];
+  if (S.proposals.length || left.length) {
+    $("model").innerHTML = `<option value="${MAIN}">Main model</option>`
+      + S.proposals.map((p) => `<option value="${esc(p.navn)}">Proposal: ${esc(p.navn)} (not approved)</option>`).join("")
+      + left.map((p) => `<option disabled>Proposal: ${esc(p.navn)} (could not be built)</option>`).join("");
+    $("modelbar").hidden = false;
+  }
   resize();
+  enter(MAIN);
   if (!restoreView()) fit();
   S.size = new THREE.Box3().setFromObject(S.root).getSize(new THREE.Vector3()).length();
   camera.near = S.size / 500; camera.far = S.size * 20; camera.updateProjectionMatrix();
   controls.update();            // point the camera at the model now, not at the next frame
   applyStyles(); render();
   S.ready = true;
+}
+
+// ------------------------------------------------------------ main model and proposals
+// The page opens in the main model. A proposal is loaded the first time it is chosen. In a proposal the new, changed
+// and to-be-demolished elements are tinted as in the desktop viewer's Review, and from the main model come what the
+// proposal removes (red) and the old version of what it changes (faint red). Those old parts are only shown: a tap
+// and the tape take the proposal's own elements. Camera, hidden elements and storeys stay when the model changes
+// (same tag = same element); the selection, the measurement and undo start over.
+const DIFF = { ny: ["New", 0x16a34a], aendret: ["Changed", 0xd97706], nedrives: ["To be demolished", 0xdc2626], fjernet: ["Removed", 0xdc2626] };
+const tint = (m, hex) => { const c = m.clone(); c.emissive = new THREE.Color(hex); c.emissiveIntensity = 0.55; return c; };
+const oldMat = (alpha) => new THREE.MeshStandardMaterial({ color: 0xdc2626, transparent: true, opacity: alpha, depthWrite: false });
+const RED = oldMat(0.45), FAINT = oldMat(0.15);
+function oldParts(diff) {
+  const removed = new Set(diff.fjernet.map((e) => e.tag)), changed = new Set(diff.aendret.map((e) => e.tag)), group = new THREE.Group();
+  for (const m of S.models[MAIN].meshes) {
+    const info = m.userData.info;
+    if (!info || !(removed.has(info.tag) || changed.has(info.tag))) continue;
+    const c = new THREE.Mesh(m.geometry, removed.has(info.tag) ? RED : FAINT);
+    c.matrixAutoUpdate = false; c.matrix.copy(m.matrixWorld); c.renderOrder = 2; c.userData.info = info;
+    group.add(c);
+  }
+  return group;
+}
+function enter(name) {
+  const m = S.models[name], proposal = name !== MAIN;
+  if (S.root) scene.remove(S.root);
+  if (S.oldRoot) scene.remove(S.oldRoot);
+  S.model = name; S.root = m.root; S.meshes = m.meshes;
+  S.data = { ...S.main, elementer: m.data.elementer, etager: m.data.etager, byggefejl: m.data.byggefejl };
+  S.diff = proposal ? m.data.diff : null; S.unchanged = proposal ? m.data.uaendret : 0;
+  S.kind = {};
+  if (proposal) for (const k of ["ny", "aendret", "nedrives"]) for (const e of S.diff[k]) S.kind[e.tag] = k;
+  S.oldRoot = proposal ? (m.old ??= oldParts(S.diff)) : null;
+  S.old = S.oldRoot ? S.oldRoot.children : [];
+  scene.add(S.root);
+  if (S.oldRoot) scene.add(S.oldRoot);
+  S.selected.clear(); undo.length = 0;
+  S.hiddenStoreys = new Set([...S.hiddenStoreys].filter((id) => id in S.data.etager));
+  S.mode = "info"; S.points = []; S.from = null;
+  $("measure").setAttribute("aria-pressed", false); $("storeybtn").setAttribute("aria-pressed", false);
+  $("model").value = name;
+  $("badge").hidden = !proposal;
+  $("badge").textContent = proposal ? `Proposal ${name} · not approved` : "";
+  head();
+}
+// Which model and from when: always in the top bar.
+function head(busy) {
+  const built = new Date(S.main.bygget).toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+  S.builtText = busy || (S.model === MAIN ? "" : `Proposal ${S.model} (not approved) · `) + `Copy from ${built}`
+    + (S.data.byggefejl ? ` · ${S.data.byggefejl} build errors` : "");
+  note($("built").dataset.note || "");   // a view error or a paused 3D view stays in the bar
+}
+async function choose(name) {
+  if (name === S.model || !S.ready) return;
+  const entry = S.proposals.find((p) => p.navn === name);
+  if (name !== MAIN && !entry) return;
+  S.ready = false;
+  try {
+    if (!S.models[name]) {
+      head(`Loading proposal ${name} …`);
+      S.models[name] = await parse(entry.data || await fetchJson(entry.fil));
+    }
+    enter(name);
+    drawMeasure(); applyStyles(); render();
+  } catch (err) {
+    $("model").value = S.model; head();
+    panel.innerHTML = `<p class="warn">Proposal ${esc(name)} could not be loaded (${esc(err.message)}). You still see ${S.model === MAIN ? "the main model" : `proposal ${esc(S.model)}`}. Try again, or publish the view again from a chat.</p>`;
+  }
+  S.ready = true;
+}
+S.choose = choose;
+// "(case, copy from …)" for the texts that are copied to a chat: a proposal is named, and that it is not approved.
+const origin = () => `${S.data.navn}, ${S.model === MAIN ? "" : `proposal ${S.model} – not approved, `}copy from ${S.data.bygget}`;
+// Turn around an element without changing the view direction.
+function centreOn(meshes) {
+  const box = new THREE.Box3();
+  for (const m of meshes) box.expandByObject(m);
+  if (box.isEmpty()) return;
+  const c = box.getCenter(new THREE.Vector3());
+  camera.position.add(c.clone().sub(controls.target)); controls.target.copy(c); scheduleSave();
 }
 
 function fit() {
@@ -236,15 +341,19 @@ function fit() {
 // the element, Ctrl+Z → undo, G → Highlight, H / Shift+H → hide / Show hidden, F → fit, Esc → tap empty space.
 const selMat = (m) => { const c = m.clone(); c.emissive = new THREE.Color(0x1f6feb); c.emissiveIntensity = 0.6; return c; };
 const ghostMat = (m) => { const c = m.clone(); c.transparent = true; c.opacity = 0.06; c.depthWrite = false; return c; };
-const ghostOn = () => S.ghost && S.selected.size > 0;
+// Highlight keeps the selection and, in a proposal, what the proposal changes; the rest turns see-through.
+const marked = (info) => !!info && (S.selected.has(info.tag) || !!S.kind[info.tag]);
+const ghostOn = () => S.ghost && (S.selected.size > 0 || !!S.diff);
 function applyStyles() {
   const ghost = ghostOn();
   for (const m of S.meshes) {
-    const info = m.userData.info;
+    const info = m.userData.info, kind = info && S.kind[info.tag];
     m.material = info && S.selected.has(info.tag) ? (m.userData.selMat ??= selMat(m.userData.base))
+               : kind ? (m.userData[kind] ??= tint(m.userData.base, DIFF[kind][1]))
                : ghost ? (m.userData.ghostMat ??= ghostMat(m.userData.base)) : m.userData.base;
     m.visible = !(info && (S.hidden.has(info.tag) || S.hiddenStoreys.has(info.etage)));
   }
+  for (const m of S.old) m.visible = !(S.hidden.has(m.userData.info.tag) || S.hiddenStoreys.has(m.userData.info.etage));
   $("ghost").setAttribute("aria-pressed", S.ghost);
   syncActions();
   scheduleSave();
@@ -291,7 +400,7 @@ function aim(x, y) {
 const faceNormal = (hit) => (hit.face ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld) : new THREE.Vector3(0, 1, 0));
 const visible = () => S.meshes.filter((m) => m.visible);
 // With the rest see-through, a tap goes through it to a selected element behind.
-const solid = (list) => (ghostOn() ? list.filter((m) => m.userData.info && S.selected.has(m.userData.info.tag)) : list);
+const solid = (list) => (ghostOn() ? list.filter((m) => marked(m.userData.info)) : list);
 
 // Selecting: the surface under the finger.
 function pick(x, y) {
@@ -535,7 +644,7 @@ function setMode(mode) {
 const where = (p) => (p.info ? p.info.tag : "the model") + ` (${p.kind})`;
 function measureText() {
   const d = distance();
-  return `Measured in the BIM model (${S.data.navn}, copy from ${S.data.bygget}): ${mm(d.total)} from ${where(S.points[0])} to ${where(S.points[1])}`
+  return `Measured in the BIM model (${origin()}): ${mm(d.total)} from ${where(S.points[0])} to ${where(S.points[1])}`
     + ` – horizontal ${mm(d.level)}, vertical ${mm(d.vertical)}${d.exact ? ", shortest distance" : ", between the tapped points"}.`;
 }
 // The box around the element along the model's axes, in mm: the two horizontal sides (longest first) and the height.
@@ -546,11 +655,11 @@ function overall(box) {
 function sizeText() {
   const d = S.from.info, q = d.maengder || {};
   const parts = QTO.filter(([k]) => typeof q[k] === "number").map(([k, label, unit]) => `${label.toLowerCase()} ${unit === "mm" ? num(q[k], 0) : num(q[k], 2)} ${unit}`);
-  return `Dimensions of ${d.tag} in the BIM model (${S.data.navn}, copy from ${S.data.bygget}): ` + [...parts, `overall size ${overall(S.from.box)}`].join(", ") + ".";
+  return `Dimensions of ${d.tag} in the BIM model (${origin()}): ` + [...parts, `overall size ${overall(S.from.box)}`].join(", ") + ".";
 }
 const chosen = () => Object.values(S.data.elementer).filter((e) => S.selected.has(e.tag));
 function elementText(items) {
-  return `Selected in the BIM model (${S.data.navn}): ` + items.map((d) => `${d.tag} (${cls(d.klasse)}, storey ${d.etage}`
+  return `Selected in the BIM model (${origin()}): ` + items.map((d) => `${d.tag} (${cls(d.klasse)}, storey ${d.etage}`
     + `${d.id && d.id !== d.tag ? `, spec element ${d.id}` : ""})`).join("; ");
 }
 
@@ -584,6 +693,18 @@ function render() {
   }
   const items = chosen(), d = items[0];
   const see = S.ghost ? '<p class="muted">Highlight is on: the rest of the model is see-through.</p>' : "";
+  if (!d && S.diff) {
+    const groups = Object.keys(DIFF).filter((k) => S.diff[k].length).map((k) => `
+      <details><summary><span class="sq k-${k}"></span>${DIFF[k][0]} (${S.diff[k].length})</summary>
+        ${S.diff[k].map((e) => `<a href="#" data-tag="${esc(e.tag)}" data-kind="${k}">${esc(e.tag)} · ${esc(cls(e.klasse))} · storey ${esc(e.etage)}</a>`).join("")}</details>`);
+    panel.innerHTML = `
+      <h2>Proposal ${esc(S.model)}</h2>
+      <p class="warn" id="unapproved">Not approved. This is a proposal on top of the main model, as it was when the copy was made. It is approved or rejected at the computer – nothing can be changed here.</p>
+      <div id="changes">${groups.join("") || '<p class="muted">The proposal changes no elements.</p>'}</div>
+      <p class="muted">${S.unchanged} unchanged elements keep their own colours. Removed parts and the old version of changed parts are shown in red from the main model. ${S.ghost ? "Highlight is on: the unchanged parts are see-through." : "Highlight makes the unchanged parts see-through."}</p>
+      <p class="muted">Tap a building part to see its dimensions and data.</p>`;
+    return;
+  }
   if (!d) {
     panel.innerHTML = `<p>Tap a building part to see its dimensions and data.</p>
       <p class="muted">One finger rotates, two fingers zoom and move. Double-tap turns around that point. Hold a finger on a part to select several.</p>
@@ -600,7 +721,8 @@ function render() {
   panel.innerHTML = `
     <h2>${esc(d.tag)}</h2>
     <div class="chips"><span class="chip">${esc(cls(d.klasse))}</span><span class="chip">storey ${esc(d.etage)}</span>
-      ${d.status ? `<span class="chip">${esc(d.status)}</span>` : ""}</div>
+      ${d.status ? `<span class="chip">${esc(d.status)}</span>` : ""}
+      ${S.kind[d.tag] ? `<span class="chip kind k-${S.kind[d.tag]}">${DIFF[S.kind[d.tag]][0].toLowerCase()} in this proposal</span>` : ""}</div>
     ${quantities(d.maengder || {})}
     ${d.spec ? `<pre>${esc(d.spec)}</pre>` : '<p class="muted">Generated element without a line of its own in the model.</p>'}${see}`;
 }
@@ -619,6 +741,16 @@ panel.addEventListener("change", (e) => {
   if (!id) return;
   record(() => { e.target.checked ? S.hiddenStoreys.delete(id) : S.hiddenStoreys.add(id); });
 });
+// A line in the proposal's list of changes: select the element and turn around it. A removed one is only turned to.
+panel.addEventListener("click", (e) => {
+  const a = e.target.closest("a[data-tag]");
+  if (!a) return;
+  e.preventDefault();
+  const tag = a.dataset.tag, gone = a.dataset.kind === "fjernet";
+  centreOn((gone ? S.old : S.meshes).filter((m) => m.userData.info && m.userData.info.tag === tag));
+  if (!gone) record(() => { S.selected.clear(); S.selected.add(tag); });
+});
+$("model").onchange = () => choose($("model").value);
 $("fit").onclick = fit;
 $("measure").onclick = () => setMode("measure");
 $("storeybtn").onclick = () => setMode("storeys");
