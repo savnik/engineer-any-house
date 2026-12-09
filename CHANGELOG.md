@@ -1,5 +1,15 @@
 # Ændringslog
 
+## 2.7.0 – 2026-12-09
+
+- `byg-bim` 1.4.0 → 1.5.0
+
+### bim-phone-freeze (byg-bim)
+Telefonvisningen fryser ikke længere: en finger, hvis løft aldrig når siden (systemgestus, appen i baggrunden), tælles ikke med videre, en fejl i ét billede stopper ikke tegningen (fejlen vises i sidehovedet), og et langt tryk markerer ikke længere tekst på iPhone.
+
+### bim-phone-proposals (byg-bim)
+Telefonvisningen (`/byg-bim:publish`, `bim.py snapshot`) viser nu også sagens åbne forslag, så et forslag kan ses på telefonen, før det godkendes ved computeren. Siden åbner i hovedmodellen og har en modelvælger; i et forslag er nyt grønt, ændret orange, nedrives og fjernet rødt, *Highlight* gør det uændrede gennemsigtigt, en liste viser ændringerne, og et mærke på modellen siger hele tiden, at forslaget ikke er godkendt. Siden er stadig skrivebeskyttet. Hvert forslag ligger i sin egen fil (`proposal-<navn>.json`) og hentes først, når det vælges, så første indlæsning er uændret; `--single` lægger alt i én `index.html`. Et forslag, der ikke kan bygges, udelades og nævnes i udskriften. Skill `publish` offentliggør hele filsættet og fjerner filer for forslag, der ikke længere findes, og `propose` minder nu også om at opdatere en offentliggjort visning.
+
 ## 2.6.0 – 2026-12-09
 
 - `byg-bim` 1.3.0 → 1.4.0
