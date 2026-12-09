@@ -105,8 +105,8 @@ def test_phone_page_shows_the_model_and_a_tap_shows_the_element(phone):
     assert phone.evaluate("""(() => { const THREE_box = __bim.meshes.filter((m) => m.userData.info?.tag === 'K-YV.1')
         .map((m) => { m.geometry.computeBoundingBox(); return m.geometry.boundingBox; })[0];
         return Math.round(Math.max(THREE_box.max.x - THREE_box.min.x, THREE_box.max.z - THREE_box.min.z) * 1000); })()""") == 10000
-    _tap_until(phone, "!!__bim.selected")
-    tag = phone.evaluate("__bim.selected")
+    _tap_until(phone, "__bim.selected.size === 1")
+    tag = phone.evaluate("[...__bim.selected][0]")
     assert tag in phone.inner_text("#panel h2")
     phone.click("button[data-do=hide]")
     assert phone.evaluate("[...__bim.hidden]") == [tag] and phone.is_visible("#showall")
@@ -130,4 +130,32 @@ def test_phone_page_measures_between_two_taps(phone):
     shown = int(re.sub(r"\D", "", phone.inner_text("#mlabel")))
     assert metres > 0 and shown == round(metres * 1000)
     assert phone.inner_text("#panel .big") == phone.inner_text("#mlabel") and "Vandret" in phone.inner_text("#panel")
+    assert not phone.errors, phone.errors
+
+
+def test_phone_page_has_a_finger_for_each_keyboard_shortcut(phone):
+    """Ctrl-click → hold; G → Fremhæv; H → Skjul; Ctrl+Z → Fortryd."""
+    box = phone.locator("#view canvas").bounding_box()
+    for fx, fy in [(0.5, 0.5), (0.45, 0.55), (0.55, 0.45), (0.4, 0.4), (0.6, 0.6)]:
+        phone.mouse.move(box["x"] + box["width"] * fx, box["y"] + box["height"] * fy)
+        phone.mouse.down()
+        phone.wait_for_timeout(700)   # held still: adds the element to the selection
+        phone.mouse.up()
+        if phone.evaluate("__bim.selected.size"):
+            break
+    tag = phone.evaluate("[...__bim.selected]")
+    assert len(tag) == 1 and phone.is_visible("#undo")
+    phone.click("#ghost")
+    assert phone.get_attribute("#ghost", "aria-pressed") == "true"
+    assert phone.evaluate("__bim.meshes.filter((m) => m.material.opacity < 0.2).length") > 100   # the rest is see-through
+    phone.click("button[data-do=hide]")
+    assert phone.evaluate("[...__bim.hidden]") == tag and not phone.evaluate("__bim.selected.size")
+    phone.click("#undo")                                         # the hide
+    assert phone.evaluate("[...__bim.selected]") == tag and not phone.evaluate("__bim.hidden.size")
+    phone.click("#undo")                                         # the highlight
+    assert phone.get_attribute("#ghost", "aria-pressed") == "false"
+    phone.keyboard.press("Escape")                               # opened on a computer: the desktop viewer's keys work
+    assert not phone.evaluate("__bim.selected.size")
+    phone.keyboard.press("Control+z")
+    assert phone.evaluate("[...__bim.selected]") == tag
     assert not phone.errors, phone.errors
