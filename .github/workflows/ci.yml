@@ -80,7 +80,7 @@ jobs:
           cache-dependency-path: plugins/byg-bim/skills/bim-knowledge/scripts/requirements-test.txt
       - run: pip install -r scripts/requirements-test.txt playwright
       - run: python -m playwright install --with-deps chromium
-      # The viewer page in headless Chromium: loading, click-select, Ctrl+H/Ctrl+Z, Review → Approve (merges).
+      # The viewer page in headless Chromium: loading, click-select, Ctrl+H/Ctrl+Z, measuring tape, Review → Approve (merges).
       - run: python -m pytest -q scripts/tests/test_viewer_browser.py scripts/tests/test_parallel.py
 
   fem:

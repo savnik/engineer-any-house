@@ -18,6 +18,7 @@ Start visningen for: $ARGUMENTS
    Er `${CLAUDE_PLUGIN_ROOT}` ikke udfoldet, så find scriptet med Glob `**/bim-knowledge/scripts/bim.py` under `~/.claude/plugins/`. Kører visningen allerede for sagen, svarer kommandoen `VISNING kører allerede <url>` og slutter; ellers tager den den første ledige port fra 8765.
 3. Læs de første linjer af outputtet, og giv brugeren adressen fra linjen `VISNING …` – kort:
    - Klik vælger (Ctrl/⌘-klik: flere), og Ctrl/⌘+C kopierer valget til chatten. "Den valgte væg" i chatten slås op med `bim.py selection <bim-mappe>`.
+   - **Målebånd** (M): klik på to punkter (hjørne, kant eller flade) og få afstanden i mm.
    - Vælg et forslag i Model-listen: **Review** viser ændringerne mod hovedmodellen; **Approve** åbner Review først, og næste klik fletter forslaget ind.
    - Siden opdaterer selv, når modellen ændres. Serveren stopper, når sessionen lukkes.
 
