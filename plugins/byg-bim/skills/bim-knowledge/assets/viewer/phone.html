@@ -37,7 +37,8 @@
            padding: calc(8px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right)) 8px calc(16px + env(safe-area-inset-left)); }
   header h1 { font-size:16px; margin:0; overflow-wrap:anywhere; }
   #built { color:var(--muted); font-size:13px; font-variant-numeric: tabular-nums; }
-  #view { position:relative; overflow:hidden; height:58vh; height:58svh; min-height:240px; background:var(--bg); touch-action:none; }
+  #view { position:relative; overflow:hidden; height:58vh; height:58svh; min-height:240px; background:var(--bg); touch-action:none;
+          -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }   /* a held finger selects an element, not text */
   #view canvas { display:block; }
   #tools { display:flex; flex-direction:column; gap:8px; background:var(--panel); border-top:1px solid var(--line); border-bottom:1px solid var(--line);
            padding: 10px calc(16px + env(safe-area-inset-right)) 10px calc(16px + env(safe-area-inset-left)); }
@@ -207,8 +208,9 @@ async function start() {
   scene.add(S.root);
   $("name").textContent = data.navn || "BIM-model";
   const built = new Date(data.bygget);
-  $("built").textContent = `Copy from ${built.toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })}`
+  S.builtText = `Copy from ${built.toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })}`
     + (data.byggefejl ? ` · ${data.byggefejl} build errors` : "");
+  note("");
   resize();
   if (!restoreView()) fit();
   S.size = new THREE.Box3().setFromObject(S.root).getSize(new THREE.Vector3()).length();
@@ -390,6 +392,23 @@ renderer.domElement.addEventListener("pointerup", (e) => {
   tap(e.clientX, e.clientY, e.pointerType === "touch");
 });
 renderer.domElement.addEventListener("pointercancel", (e) => { down.delete(e.pointerId); clearTimeout(holdTimer); });
+
+// A finger whose lift never reaches the page (the phone took the touch for a system gesture, the app went to the
+// background, the touch ended outside the frame) must not stay counted: OrbitControls keeps every pointer it saw go
+// down until it sees it lift, and with stale ones it reads one finger as two or three and stops turning the model –
+// the view is frozen while the rest of the page still scrolls. A primary pointer going down means no other finger is
+// on the screen, so whatever is still counted then is stale and is dropped (OrbitControls' own fields: three is pinned).
+function releaseFingers() {
+  down.clear(); clearTimeout(holdTimer); gesture = false;
+  if (controls._pointers && controls._pointers.length) { controls._pointers.length = 0; controls._pointerPositions = {}; controls.state = -1; }
+}
+S.releaseFingers = releaseFingers;
+view.addEventListener("pointerdown", (e) => { if (e.isPrimary) releaseFingers(); }, { capture: true });
+window.addEventListener("blur", releaseFingers);
+document.addEventListener("visibilitychange", () => { if (document.hidden) releaseFingers(); });
+// The browser can take the 3D context away (memory, the app in the background). three restores it when it comes back.
+renderer.domElement.addEventListener("webglcontextlost", () => { S.lost = true; note("3D view paused by the browser – reload the page if it stays still"); });
+renderer.domElement.addEventListener("webglcontextrestored", () => { S.lost = false; note(""); applyStyles(); });
 renderer.domElement.addEventListener("contextmenu", (e) => e.preventDefault());
 // No click after a touch: a button that appears under the finger (undo) must not take the tap that made it appear.
 renderer.domElement.addEventListener("touchend", (e) => e.preventDefault(), { passive: false });
@@ -651,7 +670,16 @@ function restoreView() {
 }
 controls.addEventListener("change", scheduleSave);
 
-renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); overlay(); });
+// One error in a frame must not end the drawing: three asks for the next frame only after this function returns, so
+// an exception here would freeze the view for good. The error is shown once, so it can be reported.
+function note(text) { $("built").dataset.note = text; $("built").textContent = [S.builtText, text].filter(Boolean).join(" · "); }
+renderer.setAnimationLoop(() => {
+  S.frames = (S.frames || 0) + 1;
+  try { controls.update(); renderer.render(scene, camera); overlay(); }
+  catch (err) {
+    if (!S.frameError) { S.frameError = String(err && err.message || err); console.error(err); note(`view error: ${S.frameError}`); }
+  }
+});
 start().catch((err) => {
   $("built").textContent = "The model could not be loaded";
   panel.innerHTML = `<p class="warn">The model could not be loaded (${esc(err.message)}). Reload the page. If that does not help, publish the view again from a chat.</p>`;

@@ -268,3 +268,36 @@ def test_measuring_with_an_element_selected_starts_from_that_element(phone):
     phone.click("#again")   # a plain two-point measurement again
     assert phone.evaluate("[__bim.points.length, __bim.from]") == [0, None]
     assert not phone.errors, phone.errors
+
+
+def test_the_view_does_not_freeze_on_a_lost_finger_or_an_error_in_a_frame(phone):
+    box = phone.locator("#view canvas").bounding_box()
+    x, y = box["x"] + box["width"] * 0.5, box["y"] + box["height"] * 0.5
+
+    cdp = phone.context.new_cdp_session(phone)
+
+    def drag():   # one finger across the model, as real touch events
+        phone.wait_for_timeout(700)   # the last movement has died out
+        before = phone.evaluate("__bim.camera.position.toArray()")
+        cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": x, "y": y}]})
+        for i in range(1, 7):
+            cdp.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [{"x": x + 10 * i, "y": y + 4 * i}]})
+        cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+        phone.wait_for_timeout(300)
+        after = phone.evaluate("__bim.camera.position.toArray()")
+        return sum((a - b) ** 2 for a, b in zip(after, before)) ** 0.5 > 0.5   # metres: the camera really turned
+
+    assert drag()
+    # Three fingers that went down and never lifted (the phone took the touches): the controls read any new finger as
+    # the fourth and do nothing. The next finger down clears them, and the model turns again.
+    phone.evaluate("__bim.controls._pointers.push(91, 92, 93)")
+    assert drag()
+    assert phone.evaluate("__bim.controls._pointers.length") == 0
+    # An error in a frame: the next frames are still drawn, and the error is shown.
+    phone.evaluate("(() => { const real = __bim.controls.update.bind(__bim.controls); let once = true;"
+                   " __bim.controls.update = () => { if (once) { once = false; throw new Error('boom'); } return real(); }; })()")
+    phone.wait_for_timeout(300)
+    frames = phone.evaluate("__bim.frames")
+    phone.wait_for_timeout(300)
+    assert phone.evaluate("__bim.frames") > frames and "view error: boom" in phone.inner_text("#built")
+    assert drag()
