@@ -222,3 +222,25 @@ def test_measuring_gives_the_shortest_distance_and_lights_up_the_edge(phone):
     phone.click("#measure")   # leaving the tool takes the highlight away
     assert phone.evaluate("__bim.highlights.some((h) => h.visible)") is False
     assert not phone.errors, phone.errors
+
+
+def test_a_tap_on_the_selected_element_deselects_it(phone):
+    box = phone.locator("#view canvas").bounding_box()
+    x, y = box["x"] + box["width"] * 0.5, box["y"] + box["height"] * 0.5
+    phone.touchscreen.tap(x, y)
+    phone.wait_for_timeout(500)   # apart, so the taps never count as a double tap
+    tag = phone.evaluate("[...__bim.selected]")
+    assert len(tag) == 1 and phone.is_visible("#hidesel")
+    phone.touchscreen.tap(x, y)
+    phone.wait_for_timeout(500)
+    assert phone.evaluate("__bim.selected.size") == 0 and not phone.is_visible("#hidesel")
+    phone.touchscreen.tap(x, y)
+    phone.wait_for_timeout(500)
+    assert phone.evaluate("[...__bim.selected]") == tag
+    # A double tap only moves the point the view turns around: the selection stays as it was.
+    phone.touchscreen.tap(x, y)
+    phone.wait_for_timeout(80)
+    phone.touchscreen.tap(x, y)
+    phone.wait_for_timeout(500)
+    assert phone.evaluate("[...__bim.selected]") == tag
+    assert not phone.errors, phone.errors

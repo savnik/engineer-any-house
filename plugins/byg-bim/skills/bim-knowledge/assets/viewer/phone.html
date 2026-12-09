@@ -395,8 +395,10 @@ renderer.domElement.addEventListener("touchend", (e) => e.preventDefault(), { pa
 
 function tap(x, y, touch) {
   const hit = S.mode === "measure" ? snap(x, y, touch) : pick(x, y), now = performance.now();
-  // Double tap: turn around the point (the view direction is kept).
+  // Double tap: turn around the point (the view direction is kept). It only moves that point: the selection change
+  // its first tap made is taken back.
   if (hit && lastTap && now - lastTap.t < 350 && Math.hypot(x - lastTap.x, y - lastTap.y) < 30) {
+    if (lastTap.changed) undoLast();
     camera.position.add(hit.point.clone().sub(controls.target)); controls.target.copy(hit.point);
     lastTap = null; scheduleSave();
     return;
@@ -410,7 +412,14 @@ function tap(x, y, touch) {
     return;
   }
   if (S.mode === "storeys") setMode("info");
-  record(() => { S.selected.clear(); if (hit && hit.info) S.selected.add(hit.info.tag); });
+  // A tap selects the element; a tap on the one that is selected deselects it, and so does a tap on empty space.
+  const tag = hit && hit.info ? hit.info.tag : null, before = undo.length;
+  record(() => {
+    const only = S.selected.size === 1 && S.selected.has(tag);
+    S.selected.clear();
+    if (tag && !only) S.selected.add(tag);
+  });
+  lastTap.changed = undo.length > before;
 }
 
 // ------------------------------------------------------------ measuring
