@@ -30,6 +30,12 @@ One example house from the repository, built and computed by the tools in CI. Th
 | [![BIM model of the example house](docs/img/bim.png)](https://savnik.github.io/engineer-any-house/bim/) | [![FEM model with von Mises stresses](docs/img/fem.png)](https://savnik.github.io/engineer-any-house/fem/) |
 | Built with `bim.py build`, exported to glTF with `bim.py export` | Computed with `fem.py calc`, shown with `fem.py view`: pick a load combination and a result |
 
+### On the phone
+
+`/byg-bim:publish` puts a copy of a case's BIM model in your Claude app as one private artifact and updates that same one after each merged change, so the model is with you on site even when the computer is off. One finger rotates, two fingers zoom and move. Tap a building part for its dimensions, source and model line. The tape measures the shortest distance between corners, edges and faces with snap, and with a part selected it shows that part's dimensions and measures from its centre. Click the picture to try it with the example house.
+
+<a href="https://savnik.github.io/engineer-any-house/phone/"><img src="docs/img/phone.png" alt="The example house in the phone view: a wall is selected and the tape measures from its centre to a tapped corner" width="300"></a>
+
 The VVS agent draws the same house's plumbing and heating as a schematic ([SVG source](plugins/byg-plumbing/skills/plumbing-knowledge/assets/schematic-example-house.svg), method in [schematic.md](plugins/byg-plumbing/skills/plumbing-knowledge/references/schematic.md)). Click to open it full size.
 
 [![Plumbing and heating schematic of the example house](docs/img/plumbing.png)](https://savnik.github.io/engineer-any-house/plumbing/schematic.svg)
@@ -77,6 +83,8 @@ Or from a local clone: `claude plugin marketplace add ./engineer-any-house`. Res
 | `/byg:ask <trade> <question>` | Quick question to one specialist, with a reviewed answer |
 | `/byg:lessons [case]` | Harvest lessons from a finished case into the knowledge bank |
 | `/byg:new-trade <trade-id>` | Add a new trade with its own reviewer |
+| `/byg-bim:viewer [case]` | Live 3D view of the case's BIM model in the browser: click to select, Review and Approve proposals |
+| `/byg-bim:publish [case]` | The BIM model on your phone: one private artifact in the Claude app, updated in place |
 | `/byg:doctor [byg-cases]` | Read-only readiness check: Python, plugin versions, hooks, review state, BIM and FEM environments, case folder |
 
 You can also run the project lead as the main agent: `claude --agent byg:project-manager`. You write in Danish, and the agents answer in Danish.

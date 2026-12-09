@@ -81,7 +81,8 @@ jobs:
       - run: pip install -r scripts/requirements-test.txt playwright
       - run: python -m playwright install --with-deps chromium
       # The viewer page in headless Chromium: loading, click-select, Ctrl+H/Ctrl+Z, measuring tape, Review → Approve (merges).
-      - run: python -m pytest -q scripts/tests/test_viewer_browser.py scripts/tests/test_parallel.py
+      # The phone snapshot at phone size with touch: tap-select, hide, measuring with snap, hold-select, undo.
+      - run: python -m pytest -q scripts/tests/test_viewer_browser.py scripts/tests/test_parallel.py scripts/tests/test_snapshot.py
 
   fem:
     name: fem-self-test

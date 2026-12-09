@@ -1,0 +1,661 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>BIM model</title>
+<meta name="claude:search" content="3D view of a building model (BIM) for the phone. Rotate, zoom and move the model with your fingers, tap a building part to see its dimensions and data, and measure the distance between two points with snapping to corners and edges. Storeys can be switched on and off. Also called a phone view, model viewer or IFC viewer.">
+<style>
+  /* Layout on a phone: top bar, the model at a fixed share of the screen height, every button in a bar just below it,
+     and the details below that – the page scrolls down to them. The model's box never changes size, so a tap can
+     not move a button under the finger. On a wide screen the buttons and details sit beside the model.
+     The page's text is English by the owner's choice (the plugin's other user-facing text is Danish); values from the
+     model (storey names, status, the spec line) are shown as they are. */
+  :root {
+    --bg:#eef0ee; --panel:#ffffff; --line:#d3d8d4; --ink:#161a18; --muted:#5d6661; --accent:#0b6bcb; --accent-ink:#ffffff;
+    --measure:#c2410c; --warn:#9a3412; --chip:#e6eae7;
+    --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg:#15181a; --panel:#1f2326; --line:#353b3f; --ink:#eef1ef; --muted:#9aa5a0; --accent:#5aa9f5; --accent-ink:#06121e;
+      --measure:#fb923c; --warn:#fdba74; --chip:#2a3034; color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg:#15181a; --panel:#1f2326; --line:#353b3f; --ink:#eef1ef; --muted:#9aa5a0; --accent:#5aa9f5; --accent-ink:#06121e;
+    --measure:#fb923c; --warn:#fdba74; --chip:#2a3034; color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; }
+  body { font: 15px/1.4 var(--font); color:var(--ink); background:var(--panel); overflow-x:hidden; overflow-y:auto; }
+  #app { min-height:100%; }
+  header { display:flex; align-items:baseline; gap:10px; flex-wrap:wrap; background:var(--panel); border-bottom:1px solid var(--line);
+           padding: calc(8px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right)) 8px calc(16px + env(safe-area-inset-left)); }
+  header h1 { font-size:16px; margin:0; overflow-wrap:anywhere; }
+  #built { color:var(--muted); font-size:13px; font-variant-numeric: tabular-nums; }
+  #view { position:relative; overflow:hidden; height:58vh; height:58svh; min-height:240px; background:var(--bg); touch-action:none; }
+  #view canvas { display:block; }
+  #tools { display:flex; flex-direction:column; gap:8px; background:var(--panel); border-top:1px solid var(--line); border-bottom:1px solid var(--line);
+           padding: 10px calc(16px + env(safe-area-inset-right)) 10px calc(16px + env(safe-area-inset-left)); }
+  .bar { display:flex; gap:8px; flex-wrap:wrap; }
+  .bar button { flex:1 1 auto; display:inline-flex; align-items:center; justify-content:center; gap:6px; }
+  .bar svg { width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; flex:none; }
+  button { font:inherit; color:var(--ink); background:var(--panel); border:1px solid var(--line); border-radius:10px;
+           min-height:44px; padding:8px 14px; cursor:pointer; }
+  button:focus-visible, input:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  button[aria-pressed="true"] { background:var(--accent); color:var(--accent-ink); border-color:var(--accent); font-weight:600; }
+  button.primary { background:var(--accent); color:var(--accent-ink); border-color:var(--accent); font-weight:600; }
+  .dot { position:absolute; width:14px; height:14px; margin:-7px 0 0 -7px; border-radius:50%; background:var(--measure);
+         border:2px solid var(--panel); pointer-events:none; }
+  #mlabel { position:absolute; transform:translate(-50%, -150%); background:var(--measure); color:#fff; font-weight:700;
+            padding:3px 9px; border-radius:8px; pointer-events:none; white-space:nowrap; font-variant-numeric: tabular-nums; }
+  #panel { background:var(--panel); display:flex; flex-direction:column; gap:10px;
+           padding: 12px calc(16px + env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left)); }
+  #panel h2 { font-size:17px; margin:0; overflow-wrap:anywhere; }
+  #panel p { margin:0; }
+  .muted { color:var(--muted); }
+  .warn { color:var(--warn); }
+  .chips { display:flex; gap:6px; flex-wrap:wrap; }
+  .chip { background:var(--chip); border-radius:999px; padding:2px 10px; font-size:13px; }
+  dl { display:grid; grid-template-columns:auto 1fr; gap:4px 16px; margin:0; font-variant-numeric: tabular-nums; }
+  dt { color:var(--muted); } dd { margin:0; font-weight:600; }
+  .big { font-size:26px; font-weight:700; font-variant-numeric: tabular-nums; }
+  pre { margin:0; white-space:pre-wrap; overflow-wrap:anywhere; background:var(--chip); border-radius:8px; padding:8px; font:12.5px/1.45 var(--mono); }
+  #storeys { display:flex; flex-direction:column; }
+  #storeys label { display:flex; align-items:center; gap:10px; min-height:44px; }
+  #storeys input { width:22px; height:22px; }
+  [hidden] { display:none !important; }
+  @media (min-width: 800px) {
+    body { overflow:hidden; }
+    #app { display:grid; grid-template-rows:auto minmax(0, 1fr); grid-template-columns:minmax(0, 1fr) 360px; height:100%; }
+    header { grid-column:1 / 3; }
+    #view { height:auto; min-height:0; }
+    #side { overflow:auto; border-left:1px solid var(--line); background:var(--panel); }
+    #tools { border-top:0; }
+  }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="app">
+  <header><h1 id="name">BIM model</h1><span id="built">Loading the model …</span></header>
+  <div id="view">
+    <div class="dot" id="dotA" hidden></div><div class="dot" id="dotB" hidden></div><div id="mlabel" hidden></div>
+  </div>
+  <div id="side">
+    <div id="tools">
+      <div class="bar">
+        <button id="fit" type="button" data-icon="fit" aria-label="Show the whole model" title="Show the whole model"></button>
+        <button id="measure" type="button" data-icon="ruler" aria-pressed="false" aria-label="Measure a distance" title="Measure a distance"></button>
+        <button id="storeybtn" type="button" data-icon="layers" aria-pressed="false" aria-label="Storeys" title="Storeys"></button>
+        <button id="ghost" type="button" aria-pressed="false" title="Make everything but the selection see-through">Highlight</button>
+      </div>
+      <div class="bar" id="actions" hidden>
+        <button id="copy" type="button" class="primary" data-icon="copy" aria-label="Copy to the chat" title="Copy to the chat" hidden></button>
+        <button id="hidesel" type="button" data-icon="eyeoff" aria-label="Hide the selection" title="Hide the selection" hidden></button>
+        <button id="again" type="button" hidden>New measurement</button>
+        <button id="undo" type="button" data-icon="undo" aria-label="Undo" title="Undo" hidden></button>
+        <button id="showall" type="button" hidden>Show hidden</button>
+      </div>
+    </div>
+    <div id="panel" aria-live="polite"></div>
+  </div>
+</div>
+<!--BIM-DATA-->
+<script type="module">
+import * as THREE from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { Line2 } from "three/addons/lines/Line2.js";
+import { LineGeometry } from "three/addons/lines/LineGeometry.js";
+import { LineMaterial } from "three/addons/lines/LineMaterial.js";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+
+// A read-only copy of the main model, made by `bim.py snapshot`: the page talks to no server. The data comes from the
+// file beside the page (model.json) or, in a single-file snapshot, from the script element above. The model itself is
+// in the data as base64 glTF.
+const $ = (id) => document.getElementById(id);
+// Icons stand alone where the picture says it (fit, measure, storeys, copy, hide, undo); the rest keep their words.
+const ICON = {
+  fit: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
+  ruler: '<path d="M21.3 15.3a2.4 2.4 0 0 1 0 3.4l-2.6 2.6a2.4 2.4 0 0 1-3.4 0L2.7 8.7a2.4 2.4 0 0 1 0-3.4l2.6-2.6a2.4 2.4 0 0 1 3.4 0Z"/><path d="m14.5 12.5 2-2M11.5 9.5l2-2M8.5 6.5l2-2M17.5 15.5l2-2"/>',
+  layers: '<path d="m12 3 9 4.5-9 4.5-9-4.5L12 3Z"/><path d="m3 12 9 4.5 9-4.5M3 16.5 12 21l9-4.5"/>',
+  copy: '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>',
+  eyeoff: '<path d="M3 3l18 18M10.6 5.1A10 10 0 0 1 12 5c6 0 10 7 10 7a17 17 0 0 1-3.2 4M6.6 6.6C3.8 8.4 2 12 2 12s4 7 10 7a9.7 9.7 0 0 0 4.3-1M9.9 9.9a3 3 0 0 0 4.2 4.2"/>',
+  undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
+};
+const icon = (name) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[name]}</svg>`;
+for (const b of document.querySelectorAll("button[data-icon]")) b.innerHTML = icon(b.dataset.icon);
+const view = $("view"), panel = $("panel");
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+view.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8a80, 2.2));
+const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(30, 60, 20); scene.add(sun);
+const camera = new THREE.PerspectiveCamera(45, 1, 0.05, 5000);
+const controls = new OrbitControls(camera, renderer.domElement);   // one finger: rotate; two fingers: zoom and move
+controls.enableDamping = true; controls.dampingFactor = 0.25; controls.rotateSpeed = 0.9; controls.screenSpacePanning = true;
+
+const S = window.__bim = { camera, controls, data: null, root: null, meshes: [], selected: new Set(), hidden: new Set(),
+                           hiddenStoreys: new Set(), ghost: false, mode: "info", points: [], size: 10, ready: false };
+
+function theme() { scene.background = new THREE.Color(getComputedStyle(document.documentElement).getPropertyValue("--bg").trim()); }
+theme();
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", theme);
+new MutationObserver(theme).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+
+function resize() {
+  const r = view.getBoundingClientRect();
+  if (!r.width || !r.height) return;
+  renderer.setSize(r.width, r.height); camera.aspect = r.width / r.height; camera.updateProjectionMatrix();
+  for (const l of S.lines || []) l.material.resolution.set(r.width, r.height);
+}
+new ResizeObserver(resize).observe(view);
+
+// ------------------------------------------------------------ text
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const cls = (k) => String(k || "").replace(/^Ifc/, "");
+const num = (v, digits) => Number(v).toLocaleString("en-GB", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+const mm = (metres) => `${num(Math.round(metres * 1000), 0)} mm`;
+// Quantities from the model (the sidecar's qto): lengths in mm, areas in m², volumes in m³.
+const QTO = [["Length", "Length", "mm"], ["Width", "Thickness", "mm"], ["Height", "Height", "mm"], ["Depth", "Depth", "mm"],
+             ["NetSideArea", "Side area (net)", "m²"], ["NetFloorArea", "Floor area (net)", "m²"], ["NetArea", "Area (net)", "m²"],
+             ["Area", "Area", "m²"], ["NetVolume", "Volume (net)", "m³"]];
+function quantities(q) {
+  const rows = QTO.filter(([k]) => typeof q[k] === "number")
+    .map(([k, label, unit]) => `<dt>${label}</dt><dd>${unit === "mm" ? num(q[k], 0) : num(q[k], 2)} ${unit}</dd>`);
+  return rows.length ? `<dl>${rows.join("")}</dl>` : "";
+}
+
+// ------------------------------------------------------------ loading
+async function readData() {
+  const inline = $("bim-data");
+  let data;
+  if (inline) data = JSON.parse(inline.textContent);
+  else {
+    const r = await fetch("model.json");
+    if (!r.ok) throw new Error(`model.json: ${r.status}`);
+    data = await r.json();
+  }
+  const raw = atob(data.glb), bytes = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+  delete data.glb;
+  return [data, bytes.buffer];
+}
+
+async function start() {
+  const [data, glb] = await readData();
+  const gltf = await new GLTFLoader().parseAsync(glb, "");
+  S.data = data; S.root = gltf.scene;
+  S.root.traverse((o) => {
+    if (!o.isMesh) return;
+    let info = null;
+    for (let x = o; x && !info; x = x.parent) info = data.elementer[x.name] || null;
+    o.userData.info = info; o.userData.base = o.material; S.meshes.push(o);
+  });
+  scene.add(S.root);
+  $("name").textContent = data.navn || "BIM-model";
+  const built = new Date(data.bygget);
+  $("built").textContent = `Copy from ${built.toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })}`
+    + (data.byggefejl ? ` · ${data.byggefejl} build errors` : "");
+  resize();
+  if (!restoreView()) fit();
+  S.size = new THREE.Box3().setFromObject(S.root).getSize(new THREE.Vector3()).length();
+  camera.near = S.size / 500; camera.far = S.size * 20; camera.updateProjectionMatrix();
+  controls.update();            // point the camera at the model now, not at the next frame
+  applyStyles(); render();
+  S.ready = true;
+}
+
+function fit() {
+  const box = new THREE.Box3().setFromObject(S.root);
+  if (box.isEmpty()) return;
+  const size = box.getSize(new THREE.Vector3()).length(), center = box.getCenter(new THREE.Vector3());
+  controls.target.copy(center);
+  // On a tall screen the model is narrower than the view is high: stand further back.
+  const back = camera.aspect < 1 ? 0.9 / Math.sqrt(Math.max(camera.aspect, 0.3)) : 0.9;
+  camera.position.copy(center).add(new THREE.Vector3(0.7, 0.55, 0.9).multiplyScalar(size * back));
+  scheduleSave();
+}
+
+// ------------------------------------------------------------ styles
+// What the keyboard does in the desktop viewer (bim.py serve) has a finger's way here: Ctrl-click → hold a finger on
+// the element, Ctrl+Z → undo, G → Highlight, H / Shift+H → hide / Show hidden, F → fit, Esc → tap empty space.
+const selMat = (m) => { const c = m.clone(); c.emissive = new THREE.Color(0x1f6feb); c.emissiveIntensity = 0.6; return c; };
+const ghostMat = (m) => { const c = m.clone(); c.transparent = true; c.opacity = 0.06; c.depthWrite = false; return c; };
+const ghostOn = () => S.ghost && S.selected.size > 0;
+function applyStyles() {
+  const ghost = ghostOn();
+  for (const m of S.meshes) {
+    const info = m.userData.info;
+    m.material = info && S.selected.has(info.tag) ? (m.userData.selMat ??= selMat(m.userData.base))
+               : ghost ? (m.userData.ghostMat ??= ghostMat(m.userData.base)) : m.userData.base;
+    m.visible = !(info && (S.hidden.has(info.tag) || S.hiddenStoreys.has(info.etage)));
+  }
+  $("ghost").setAttribute("aria-pressed", S.ghost);
+  syncActions();
+  scheduleSave();
+}
+// The second bar holds what can be done right now: with the selection, with a finished measurement, and undo.
+function syncActions() {
+  const measured = S.mode === "measure" && S.points.length === 2, picked = S.mode !== "measure" && S.selected.size > 0;
+  const sized = S.mode === "measure" && !!S.from && !measured;
+  const what = measured ? "Copy the measurement" : sized ? "Copy the dimensions" : "Copy to the chat";
+  $("copy").setAttribute("aria-label", what); $("copy").title = what;
+  $("copy").hidden = !(measured || picked || sized);
+  $("hidesel").hidden = !picked;
+  $("again").hidden = !measured;
+  $("undo").hidden = !undo.length;
+  $("showall").hidden = !S.hidden.size;
+  $("actions").hidden = [...$("actions").children].every((b) => b.hidden);
+}
+
+// Undo of view actions (selection, hide, show hidden, storeys, highlight). Only the view: the model is never changed here.
+const undo = [];
+const viewState = () => JSON.stringify({ hidden: [...S.hidden], storeys: [...S.hiddenStoreys], selected: [...S.selected], ghost: S.ghost });
+function record(fn) {
+  const before = viewState();
+  fn();
+  if (viewState() !== before) { undo.push(before); if (undo.length > 100) undo.shift(); }
+  applyStyles(); render();
+}
+function undoLast() {
+  if (!undo.length) return;
+  const v = JSON.parse(undo.pop());
+  S.hidden = new Set(v.hidden); S.hiddenStoreys = new Set(v.storeys); S.selected = new Set(v.selected); S.ghost = v.ghost;
+  applyStyles(); render();
+}
+
+// ------------------------------------------------------------ picking
+const ray = new THREE.Raycaster(), ptr = new THREE.Vector2();
+function aim(x, y) {
+  const r = renderer.domElement.getBoundingClientRect();
+  ptr.set(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1);
+  camera.updateMatrixWorld();   // also its inverse, which projecting to the screen uses: a tap can come before the next frame
+  ray.setFromCamera(ptr, camera);
+  return r;
+}
+const faceNormal = (hit) => (hit.face ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld) : new THREE.Vector3(0, 1, 0));
+const visible = () => S.meshes.filter((m) => m.visible);
+// With the rest see-through, a tap goes through it to a selected element behind.
+const solid = (list) => (ghostOn() ? list.filter((m) => m.userData.info && S.selected.has(m.userData.info.tag)) : list);
+
+// Selecting: the surface under the finger.
+function pick(x, y) {
+  aim(x, y);
+  const list = visible();
+  const hit = ray.intersectObjects(solid(list), false)[0] || ray.intersectObjects(list, false)[0];
+  return hit ? { point: hit.point.clone(), kind: "face", info: hit.object.userData.info, normal: faceNormal(hit) } : null;
+}
+
+// Measuring: the point snaps to the nearest corner within a finger's (or cursor's) reach on the screen, otherwise to
+// the nearest edge, otherwise it is the point on the surface. The finger does not have to hit the element itself: a
+// tap just outside an edge still snaps to it. Corners and edges come from the geometry's hard edges (no diagonals
+// across a flat face) and must be in sight – an edge behind a wall is not taken.
+const edgesOf = (m) => (m.geometry.userData.edges ??= new THREE.EdgesGeometry(m.geometry, 20).attributes.position);
+const occ = new THREE.Raycaster();
+function snap(x, y, touch) {
+  const r = aim(x, y), list = visible(), front = solid(list);
+  return snapIn(front, x, y, r, touch ? 26 : 12) || (front.length !== list.length ? snapIn(list, x, y, r, touch ? 26 : 12) : null);
+}
+function snapIn(list, x, y, r, reach) {
+  const off = (v) => {                       // distance on the screen from the tap, null when outside the view
+    const p = v.clone().project(camera);
+    return p.z > 1 || p.z < -1 ? null : Math.hypot((p.x + 1) / 2 * r.width + r.left - x, (1 - p.y) / 2 * r.height + r.top - y);
+  };
+  const perPx = 2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) / r.height;   // metres per pixel at 1 m
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), onSeg = new THREE.Vector3(), ball = new THREE.Sphere();
+  const corners = [], edges = [];
+  for (const m of list) {
+    if (!m.geometry.boundingSphere) m.geometry.computeBoundingSphere();
+    ball.copy(m.geometry.boundingSphere).applyMatrix4(m.matrixWorld);
+    const far = ray.ray.origin.distanceTo(ball.center) + ball.radius;
+    if (ray.ray.distanceToPoint(ball.center) > ball.radius + reach * perPx * far * 1.5) continue;
+    const pos = edgesOf(m);
+    for (let i = 0; i < pos.count; i += 2) {
+      a.fromBufferAttribute(pos, i).applyMatrix4(m.matrixWorld); b.fromBufferAttribute(pos, i + 1).applyMatrix4(m.matrixWorld);
+      ray.ray.distanceSqToSegment(a, b, undefined, onSeg);
+      const d = off(onSeg);
+      if (d === null || d > reach) continue;
+      const da = off(a), db = off(b);
+      if (da !== null && da <= reach) corners.push({ d: da, kind: "corner", point: a.clone(), mesh: m });
+      if (db !== null && db <= reach) corners.push({ d: db, kind: "corner", point: b.clone(), mesh: m });
+      edges.push({ d, kind: "edge", point: onSeg.clone(), mesh: m, a: a.clone(), b: b.clone() });
+    }
+  }
+  const inSight = (c) => {
+    const dist = camera.position.distanceTo(c.point);
+    occ.set(camera.position, c.point.clone().sub(camera.position).normalize());
+    const first = occ.intersectObjects(list, false)[0];
+    return !first || first.distance >= dist - Math.max(0.01, dist * 0.003);
+  };
+  // Nearest first, one per place: a corner is the end of several edges and of the elements that meet there, and a
+  // hidden corner must not use up the tries before the one in sight.
+  const nearest = (list) => {
+    const seen = new Set();
+    return list.sort((p, q) => p.d - q.d).filter((c) => {
+      const key = c.point.toArray().map((v) => Math.round(v * 1000)).join(",");
+      return !seen.has(key) && seen.add(key);
+    }).slice(0, 12);
+  };
+  const best = [...nearest(corners), ...nearest(edges)].find(inSight);
+  if (best) return { point: best.point, kind: best.kind, info: best.mesh.userData.info, a: best.a, b: best.b };
+  const hit = ray.intersectObjects(list, false)[0];
+  return hit ? { point: hit.point.clone(), kind: "face", info: hit.object.userData.info, normal: faceNormal(hit) } : null;
+}
+S.snap = snap;
+
+// A tap: one finger (or the mouse) down and up at the same place. A drag or a two-finger gesture moves the camera.
+// Holding the finger still on an element adds it to the selection, or takes it out (the phone's Ctrl-click).
+const down = new Map(), HOLD = 450;
+let gesture = false, lastTap = null, holdTimer = null;
+renderer.domElement.addEventListener("pointerdown", (e) => {
+  if (down.size) gesture = true; else gesture = false;
+  const d = { x: e.clientX, y: e.clientY, t: performance.now(), moved: false, held: false };
+  down.set(e.pointerId, d);
+  clearTimeout(holdTimer);
+  if (gesture || e.button > 0) return;
+  holdTimer = setTimeout(() => {
+    if (!down.has(e.pointerId) || d.moved || gesture || !S.ready || S.mode === "measure") return;
+    const hit = pick(d.x, d.y);
+    if (!hit || !hit.info) return;
+    d.held = true;
+    navigator.vibrate?.(10);
+    if (S.mode === "storeys") S.mode = "info";
+    record(() => { S.selected.has(hit.info.tag) ? S.selected.delete(hit.info.tag) : S.selected.add(hit.info.tag); });
+    $("storeybtn").setAttribute("aria-pressed", false);
+  }, HOLD);
+});
+renderer.domElement.addEventListener("pointermove", (e) => {
+  const d = down.get(e.pointerId);
+  if (d && Math.hypot(e.clientX - d.x, e.clientY - d.y) > 8) d.moved = true;
+});
+renderer.domElement.addEventListener("pointerup", (e) => {
+  const d = down.get(e.pointerId);
+  down.delete(e.pointerId);
+  clearTimeout(holdTimer);
+  if (!d || gesture || d.held || d.moved || e.button > 0 || !S.ready) return;
+  if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 8 || performance.now() - d.t > 600) return;
+  tap(e.clientX, e.clientY, e.pointerType === "touch");
+});
+renderer.domElement.addEventListener("pointercancel", (e) => { down.delete(e.pointerId); clearTimeout(holdTimer); });
+renderer.domElement.addEventListener("contextmenu", (e) => e.preventDefault());
+// No click after a touch: a button that appears under the finger (undo) must not take the tap that made it appear.
+renderer.domElement.addEventListener("touchend", (e) => e.preventDefault(), { passive: false });
+
+function tap(x, y, touch) {
+  const hit = S.mode === "measure" ? snap(x, y, touch) : pick(x, y), now = performance.now();
+  // Double tap: turn around the point (the view direction is kept). It only moves that point: the selection change
+  // its first tap made is taken back.
+  if (hit && lastTap && now - lastTap.t < 350 && Math.hypot(x - lastTap.x, y - lastTap.y) < 30) {
+    if (lastTap.changed) undoLast();
+    camera.position.add(hit.point.clone().sub(controls.target)); controls.target.copy(hit.point);
+    lastTap = null; scheduleSave();
+    return;
+  }
+  lastTap = { x, y, t: now };
+  if (S.mode === "measure") {
+    if (!hit) return;
+    if (S.from) S.points = [S.from];          // every tap measures from the element's centre to the new edge or face
+    else if (S.points.length >= 2) S.points = [];
+    S.points.push(hit);
+    drawMeasure(); render(); syncActions();
+    return;
+  }
+  if (S.mode === "storeys") setMode("info");
+  // A tap selects the element; a tap on the one that is selected deselects it, and so does a tap on empty space.
+  const tag = hit && hit.info ? hit.info.tag : null, before = undo.length;
+  record(() => {
+    const only = S.selected.size === 1 && S.selected.has(tag);
+    S.selected.clear();
+    if (tag && !only) S.selected.add(tag);
+  });
+  lastTap.changed = undo.length > before;
+}
+
+// ------------------------------------------------------------ measuring
+// What is measured is the shortest distance between the two things that were picked: a corner is a point, an edge a
+// line and a face a plane. Two parallel edges give the distance straight across (not between the two spots the finger
+// hit), a corner and an edge the perpendicular to the edge, two parallel faces the distance between them. When the two
+// are not parallel (two edges or two faces at an angle, an edge that runs into a face) they meet or cross somewhere and
+// the shortest distance says nothing, so the measurement falls back to the two tapped points and says so.
+const PARALLEL = Math.cos(THREE.MathUtils.degToRad(1)), ACROSS = Math.sin(THREE.MathUtils.degToRad(1));
+const dirOf = (e) => e.b.clone().sub(e.a).normalize();
+const footOnLine = (pt, e) => { const d = dirOf(e); return e.a.clone().addScaledVector(d, pt.clone().sub(e.a).dot(d)); };
+const footOnPlane = (pt, f) => pt.clone().addScaledVector(f.normal, -pt.clone().sub(f.point).dot(f.normal));
+// The two end points of the measurement and whether it is the shortest distance (true) or just the tapped points.
+function ends(p, q) {
+  const foot = (pt, target) => (target.kind === "edge" ? footOnLine(pt, target) : footOnPlane(pt, target));
+  const isPoint = (x) => x.kind === "corner" || x.kind === "centre";
+  if (isPoint(p) && isPoint(q)) return [p.point, q.point, true];
+  if (isPoint(p)) return [p.point, foot(p.point, q), true];
+  if (isPoint(q)) return [foot(q.point, p), q.point, true];
+  if (p.kind === "edge" && q.kind === "edge") {
+    return Math.abs(dirOf(p).dot(dirOf(q))) > PARALLEL ? [p.point, footOnLine(p.point, q), true] : [p.point, q.point, false];
+  }
+  if (p.kind === "face" && q.kind === "face") {
+    return Math.abs(p.normal.dot(q.normal)) > PARALLEL ? [p.point, footOnPlane(p.point, q), true] : [p.point, q.point, false];
+  }
+  const [edge, face] = p.kind === "edge" ? [p, q] : [q, p];
+  if (Math.abs(dirOf(edge).dot(face.normal)) > ACROSS) return [p.point, q.point, false];
+  return p.kind === "edge" ? [p.point, footOnPlane(p.point, q), true] : [footOnPlane(q.point, p), q.point, true];
+}
+S.ends = ends;
+
+// Fat lines (a 1 px line disappears on a phone): the measurement itself, and each picked edge lit up along its length.
+const fat = (width) => {
+  const l = new Line2(new LineGeometry(), new LineMaterial({ color: 0xea580c, linewidth: width, depthTest: false, transparent: true }));
+  l.renderOrder = 10; l.visible = false; l.frustumCulled = false; scene.add(l);
+  return l;
+};
+const line = fat(3);
+S.highlights = [fat(6), fat(6)];
+S.lines = [line, ...S.highlights];
+// The box around the element the measuring starts from (see setMode).
+const boxLine = new THREE.Box3Helper(new THREE.Box3(), 0xea580c);
+boxLine.material.depthTest = false; boxLine.material.transparent = true; boxLine.renderOrder = 9; boxLine.visible = false; scene.add(boxLine);
+const between = (l, a, b) => { l.geometry.setPositions([...a.toArray(), ...b.toArray()]); l.visible = true; };
+function drawMeasure() {
+  S.span = S.points.length === 2 ? ends(S.points[0], S.points[1]) : null;
+  boxLine.visible = S.mode === "measure" && !!S.from;
+  if (boxLine.visible) boxLine.box.copy(S.from.box);
+  line.visible = false;
+  if (S.span) between(line, S.span[0], S.span[1]);
+  S.highlights.forEach((h, i) => {
+    const p = S.mode === "measure" && S.points[i];
+    h.visible = false;
+    if (p && p.kind === "edge") between(h, p.a, p.b);
+  });
+}
+function distance() {
+  if (!S.span) return null;
+  const [a, b, exact] = S.span;   // glTF: metres, Y up
+  return { total: a.distanceTo(b), level: Math.hypot(b.x - a.x, b.z - a.z), vertical: Math.abs(b.y - a.y), exact };
+}
+function place(el, v) {
+  const p = v.clone().project(camera);
+  el.hidden = p.z > 1 || p.z < -1;
+  el.style.left = `${(p.x + 1) / 2 * view.clientWidth}px`; el.style.top = `${(1 - p.y) / 2 * view.clientHeight}px`;
+}
+function overlay() {
+  const on = S.mode === "measure", at = S.span || S.points.map((p) => p.point);
+  if (on && at[0]) place($("dotA"), at[0]); else $("dotA").hidden = true;
+  if (on && at[1]) place($("dotB"), at[1]); else $("dotB").hidden = true;
+  const d = on && distance();
+  if (d) { place($("mlabel"), at[0].clone().lerp(at[1], 0.5)); $("mlabel").textContent = mm(d.total); }
+  else $("mlabel").hidden = true;
+}
+
+// ------------------------------------------------------------ panel
+function setMode(mode) {
+  S.mode = S.mode === mode ? "info" : mode;
+  S.points = []; S.from = null;
+  // Measuring with one element selected starts from that element: its dimensions are shown, and a tap on an edge or a
+  // face gives the shortest distance to it from the element's centre.
+  if (S.mode === "measure" && S.selected.size === 1) {
+    const info = chosen()[0], box = new THREE.Box3();
+    for (const m of S.meshes) if (m.userData.info && m.userData.info.tag === info.tag) box.expandByObject(m);
+    if (!box.isEmpty()) { S.from = { kind: "centre", point: box.getCenter(new THREE.Vector3()), info, box }; S.points = [S.from]; }
+  }
+  $("measure").setAttribute("aria-pressed", S.mode === "measure");
+  $("storeybtn").setAttribute("aria-pressed", S.mode === "storeys");
+  drawMeasure(); render(); syncActions();
+}
+
+const where = (p) => (p.info ? p.info.tag : "the model") + ` (${p.kind})`;
+function measureText() {
+  const d = distance();
+  return `Measured in the BIM model (${S.data.navn}, copy from ${S.data.bygget}): ${mm(d.total)} from ${where(S.points[0])} to ${where(S.points[1])}`
+    + ` – horizontal ${mm(d.level)}, vertical ${mm(d.vertical)}${d.exact ? ", shortest distance" : ", between the tapped points"}.`;
+}
+// The box around the element along the model's axes, in mm: the two horizontal sides (longest first) and the height.
+function overall(box) {
+  const v = box.getSize(new THREE.Vector3()), flat = [v.x, v.z].sort((a, b) => b - a);
+  return [...flat, v.y].map((m) => num(Math.round(m * 1000), 0)).join(" × ") + " mm";
+}
+function sizeText() {
+  const d = S.from.info, q = d.maengder || {};
+  const parts = QTO.filter(([k]) => typeof q[k] === "number").map(([k, label, unit]) => `${label.toLowerCase()} ${unit === "mm" ? num(q[k], 0) : num(q[k], 2)} ${unit}`);
+  return `Dimensions of ${d.tag} in the BIM model (${S.data.navn}, copy from ${S.data.bygget}): ` + [...parts, `overall size ${overall(S.from.box)}`].join(", ") + ".";
+}
+const chosen = () => Object.values(S.data.elementer).filter((e) => S.selected.has(e.tag));
+function elementText(items) {
+  return `Selected in the BIM model (${S.data.navn}): ` + items.map((d) => `${d.tag} (${cls(d.klasse)}, storey ${d.etage}`
+    + `${d.id && d.id !== d.tag ? `, spec element ${d.id}` : ""})`).join("; ");
+}
+
+function render() {
+  if (S.mode === "measure") {
+    const d = distance();
+    const pair = S.points.map((p) => p.kind).join(" to ");
+    panel.innerHTML = d ? `
+      <div class="big">${mm(d.total)}</div>
+      <dl><dt>Horizontal</dt><dd>${mm(d.level)}</dd><dt>Vertical</dt><dd>${mm(d.vertical)}</dd>
+          <dt>From</dt><dd>${esc(where(S.points[0]))}</dd><dt>To</dt><dd>${esc(where(S.points[1]))}</dd></dl>
+      ${d.exact ? `<p class="muted">Shortest distance, ${pair}.</p>`
+        : `<p class="warn">The ${S.points[0].kind} and the ${S.points[1].kind} are not parallel, so this is the distance between the two spots you tapped. Tap corners or parallel edges for an exact measurement.</p>`}
+      ${S.from ? '<p class="muted">Tap another edge or face to measure to that one instead.</p>' : ""}
+      <p class="muted">The measurement is the model's. Check the element's source before you cut to it.</p>`
+      : S.from ? `
+      <h2>${esc(S.from.info.tag)} dimensions</h2>
+      ${quantities(S.from.info.maengder || {})}
+      <dl><dt>Overall size</dt><dd>${overall(S.from.box)}</dd></dl>
+      <p class="muted">Overall size is the box around the element along the model's axes: the two horizontal sides and the height.</p>
+      <p>Tap an edge or a face to measure the shortest distance to it from the centre of ${esc(S.from.info.tag)}.</p>`
+      : `<h2>Measure a distance</h2><p>${S.points.length ? `First point: ${esc(where(S.points[0]))}. Tap the second point.` : "Tap the first point."}</p>
+         <p class="muted">The point snaps to the nearest corner, otherwise to the nearest edge, which lights up. Between two edges or two faces you get the shortest distance straight across.</p>`;
+    return;
+  }
+  if (S.mode === "storeys") {
+    const rows = Object.entries(S.data.etager).sort((a, b) => b[1].kote - a[1].kote).map(([id, e]) =>
+      `<label><input type="checkbox" id="storey-${esc(id)}" data-storey="${esc(id)}" ${S.hiddenStoreys.has(id) ? "" : "checked"}> ${esc(e.navn)} <span class="muted">(${esc(id)}, level ${esc(e.kote)})</span></label>`);
+    panel.innerHTML = `<h2>Storeys</h2><div id="storeys">${rows.join("") || '<p class="muted">The model has no storeys.</p>'}</div>`;
+    return;
+  }
+  const items = chosen(), d = items[0];
+  const see = S.ghost ? '<p class="muted">Highlight is on: the rest of the model is see-through.</p>' : "";
+  if (!d) {
+    panel.innerHTML = `<p>Tap a building part to see its dimensions and data.</p>
+      <p class="muted">One finger rotates, two fingers zoom and move. Double-tap turns around that point. Hold a finger on a part to select several.</p>
+      ${S.ghost ? '<p class="muted">Highlight is on: select a part and the rest turns see-through.</p>' : ""}`;
+    return;
+  }
+  if (items.length > 1) {
+    panel.innerHTML = `
+      <h2>${items.length} parts selected</h2>
+      <div class="chips">${items.map((x) => `<span class="chip">${esc(x.tag)}</span>`).join("")}</div>
+      <p class="muted">Hold a finger on a part to add or remove it. A plain tap selects only that one.</p>${see}`;
+    return;
+  }
+  panel.innerHTML = `
+    <h2>${esc(d.tag)}</h2>
+    <div class="chips"><span class="chip">${esc(cls(d.klasse))}</span><span class="chip">storey ${esc(d.etage)}</span>
+      ${d.status ? `<span class="chip">${esc(d.status)}</span>` : ""}</div>
+    ${quantities(d.maengder || {})}
+    ${d.spec ? `<pre>${esc(d.spec)}</pre>` : '<p class="muted">Generated element without a line of its own in the model.</p>'}${see}`;
+}
+
+async function copy(text, btn) {
+  try { await navigator.clipboard.writeText(text); btn.innerHTML = icon("check"); }
+  catch { btn.textContent = "Could not copy"; }
+  setTimeout(() => { btn.innerHTML = icon("copy"); }, 1400);
+}
+$("copy").onclick = () => copy(S.mode !== "measure" ? elementText(chosen()) : S.span ? measureText() : sizeText(), $("copy"));
+$("again").onclick = () => { S.points = []; S.from = null; drawMeasure(); render(); syncActions(); };
+$("hidesel").onclick = () => hideSelected();
+function hideSelected() { record(() => { for (const t of S.selected) S.hidden.add(t); S.selected.clear(); }); }
+panel.addEventListener("change", (e) => {
+  const id = e.target.dataset.storey;
+  if (!id) return;
+  record(() => { e.target.checked ? S.hiddenStoreys.delete(id) : S.hiddenStoreys.add(id); });
+});
+$("fit").onclick = fit;
+$("measure").onclick = () => setMode("measure");
+$("storeybtn").onclick = () => setMode("storeys");
+$("showall").onclick = () => record(() => S.hidden.clear());
+$("ghost").onclick = () => record(() => { S.ghost = !S.ghost; });
+$("undo").onclick = undoLast;
+// Opened on a computer, the page takes the desktop viewer's keys (and M for measuring).
+window.addEventListener("keydown", (e) => {
+  if (!S.ready || e.target.tagName === "INPUT") return;
+  const k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
+  if (mod && k === "z") { e.preventDefault(); undoLast(); return; }
+  if (mod || e.altKey) return;
+  if (k === "escape") S.mode === "info" ? record(() => S.selected.clear()) : setMode(S.mode);
+  if (k === "h") e.shiftKey ? record(() => S.hidden.clear()) : hideSelected();
+  if (k === "g") record(() => { S.ghost = !S.ghost; });
+  if (k === "f") fit();
+  if (k === "m") setMode("measure");
+});
+
+// Pinch zoom stalls when the camera reaches the point it turns around: after a gesture, push that point ahead.
+controls.addEventListener("end", () => {
+  const min = S.size * 0.03;
+  if (camera.position.distanceTo(controls.target) < min) {
+    controls.target.copy(camera.position).add(camera.getWorldDirection(new THREE.Vector3()).multiplyScalar(min * 3));
+  }
+});
+
+// ------------------------------------------------------------ saved view
+// Camera and hidden storeys are kept in this browser per case, so they are there again when the copy is updated.
+let saveTimer = null;
+const key = () => `bim-telefon:${S.data ? S.data.sag : ""}`;
+function scheduleSave() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    if (!S.data) return;
+    try {
+      localStorage.setItem(key(), JSON.stringify({ cam: camera.position.toArray(), target: controls.target.toArray(),
+                                                    storeys: [...S.hiddenStoreys] }));
+    } catch { /* no storage here: the view starts fitted next time */ }
+  }, 400);
+}
+function restoreView() {
+  let v = null;
+  try { v = JSON.parse(localStorage.getItem(key()) || "null"); } catch { v = null; }
+  if (!v || !v.cam || !v.target) return false;
+  camera.position.fromArray(v.cam); controls.target.fromArray(v.target);
+  S.hiddenStoreys = new Set((v.storeys || []).filter((id) => id in S.data.etager));
+  return true;
+}
+controls.addEventListener("change", scheduleSave);
+
+renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); overlay(); });
+start().catch((err) => {
+  $("built").textContent = "The model could not be loaded";
+  panel.innerHTML = `<p class="warn">The model could not be loaded (${esc(err.message)}). Reload the page. If that does not help, publish the view again from a chat.</p>`;
+});
+</script>
+</body>
+</html>

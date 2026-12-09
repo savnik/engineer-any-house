@@ -498,6 +498,9 @@ def _merge_locked(ppath: pathlib.Path, dry_run, force, note, hint=True) -> int:
         generate(main)
     if hint:
         print(f"  næste: bim.py build {main.name} og check – IFC'en er ikke bygget om")
+    from .snapshot import stale_notice
+    if (notice := stale_notice(main)):
+        print(notice)
     return 0
 
 

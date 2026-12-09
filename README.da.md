@@ -15,6 +15,12 @@ Eksempelhuset fra repoet, bygget og regnet af værktøjerne i CI. Klik på et bi
 | [![BIM-model af eksempelhuset](docs/img/bim.png)](https://savnik.github.io/engineer-any-house/bim/) | [![FEM-model med von Mises-spændinger](docs/img/fem.png)](https://savnik.github.io/engineer-any-house/fem/) |
 | Bygget med `bim.py build`, eksporteret til glTF med `bim.py export` | Regnet med `fem.py calc`, vist med `fem.py view`: vælg lastkombination og resultat |
 
+### På telefonen
+
+`/byg-bim:publish` lægger en kopi af sagens BIM-model i din Claude-app som én privat Artifact og opdaterer den samme efter hver flettet ændring, så modellen er med på pladsen, også når computeren er slukket. Én finger drejer, to fingre zoomer og flytter. Tryk på en bygningsdel for at se dens mål, kilde og linje i modellen. Målebåndet måler den korteste afstand mellem hjørner, kanter og flader med fang, og er en bygningsdel valgt, viser det dens mål og måler fra dens midte. Klik på billedet for at prøve det med eksempelhuset. Sidens tekst er engelsk.
+
+<a href="https://savnik.github.io/engineer-any-house/phone/"><img src="docs/img/phone.png" alt="Eksempelhuset i telefonvisningen: en væg er valgt, og målebåndet måler fra dens midte til et hjørne" width="300"></a>
+
 VVS-agenten tegner samme hus' installation som et principdiagram ([SVG-kilde](plugins/byg-plumbing/skills/plumbing-knowledge/assets/schematic-example-house.svg), metode i [schematic.md](plugins/byg-plumbing/skills/plumbing-knowledge/references/schematic.md)). Klik for at åbne det i fuld størrelse.
 
 [![Principdiagram for eksempelhusets VVS](docs/img/plumbing.png)](https://savnik.github.io/engineer-any-house/plumbing/schematic.svg)
@@ -30,7 +36,7 @@ VVS-agenten tegner samme hus' installation som et principdiagram ([SVG-kilde](pl
 | `byg-structural` | Statiker (`structural-engineer`): rådgivende om bærende konstruktioner – hvad er bærende, vægfjernelse, bjælker og vederlag, bjælkelag, tag, fundering, revner og sætninger, midlertidig understøtning og review af statisk dokumentation. Alle konkrete beregninger i en FEM-model med `fem.py` (PyNite: PNG-tegninger og interaktiv HTML, eget Python-miljø), lastopgørelse og håndkontrol med `statik.py` (Python-stdlib). Overslag mærkes altid som overslag; den statiske dokumentation til byggesagen udarbejdes af den ansvarlige statiker |
 | `byg-architecture` | Arkitekt (`architect`): rådgivende om planløsning og disposition, tilbygning, kvist, tagetage og facade samt myndighedsscreening – byggetilladelse eller undtagelse, etageareal og bebyggelsesprocent, højde og afstand til skel, lokalplan, servitutter og bevaring. Beskriver planen, så `bim-modeller` kan tegne den som BIM-forslag; ansøgningsprojektet udarbejdes af den ansvarlige arkitekt |
 | `byg-landscape` | Anlægsgartner (`landscaper`): belægning, indkørsel og terrasser (opbygning, fald væk fra huset, fri sokkel), regnvand og LAR (faskine, nedsivningstest, tilladelse), terrænfald og omfangsdræn, terrænregulering og støttemure, hegn og hække ved skel, træer, beplantning og pleje. Kloakarbejde henvises til autoriseret kloakmester |
-| `byg-bim` | BIM-modellør (`bim-modeller`) og uafhængig sammenligner (`bim-comparer`), værktøjet `bim.py` (modelspec i YAML → IFC4 med IfcOpenShell, kontrol mod buildingSMART-regler/IDS/BBR, planer, snit, facader og 3D som PNG, afkodning af PDF-tegninger og sammenligning af tegning og model) og skill `drawing-import`. Værktøjet opretter selv sit Python-miljø i `~/.local/share/byg-bim/venv` (`bim.py setup`, kræver netværk første gang) |
+| `byg-bim` | BIM-modellør (`bim-modeller`) og uafhængig sammenligner (`bim-comparer`), værktøjet `bim.py` (modelspec i YAML → IFC4 med IfcOpenShell, kontrol mod buildingSMART-regler/IDS/BBR, planer, snit, facader og 3D som PNG, afkodning af PDF-tegninger og sammenligning af tegning og model) og skills `drawing-import`, `viewer` (lokal 3D-visning med Review og Approve) og `publish` (modellen på telefonen som privat Artifact). Værktøjet opretter selv sit Python-miljø i `~/.local/share/byg-bim/venv` (`bim.py setup`, kræver netværk første gang) |
 
 Fag-plugins og `byg` afhænger af `byg-review`, så kontrollen altid følger med.
 

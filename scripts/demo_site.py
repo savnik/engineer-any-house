@@ -2,7 +2,8 @@
 """Demo site for GitHub Pages: the BIM and FEM examples in interactive 3D viewers.
 
 Builds the example house with bim.py, exports it to glTF and shows it in <model-viewer>; computes the FEM example
-with fem.py and writes its plotly viewer (plotly.js from the CDN, so the page stays small).
+with fem.py and writes its plotly viewer (plotly.js from the CDN, so the page stays small). The phone view of the same
+house (bim.py snapshot, the page /byg-bim:publish uploads) is served under phone/.
 
 Usage:  python3 scripts/demo_site.py [--out _site]      build the site (CI: .github/workflows/pages.yml)
         python3 scripts/demo_site.py --images            also refresh the README thumbnails in docs/img (needs Playwright)
@@ -67,6 +68,7 @@ main {{ max-width: 960px; margin: 0 auto; padding: 16px; display: grid; gap: 16p
 <p>Generated in CI from the examples in the repository. · <a href="{repo}">GitHub</a></p></header>
 <main>
 <a class="card" href="bim/"><img src="bim.png" alt=""><div><h2>BIM model</h2><p>IFC4 house with roof windows, central heating, hot and cold water, drains and the electrical installation. Two facades and one roof face are see-through so the inside shows.</p></div></a>
+<a class="card" href="phone/"><img src="phone.png" alt="" style="object-fit: contain"><div><h2>BIM model on the phone</h2><p>The touch view <code>/byg-bim:publish</code> puts in your Claude app: tap a building part for its data, measure with snap to corners and edges.</p></div></a>
 <a class="card" href="plumbing/schematic.svg"><img src="plumbing/schematic.svg" alt="" style="object-fit: contain; background: #fff"><div><h2>Plumbing and heating diagram</h2><p>The same house's central heating, hot and cold water and drains as a schematic, drawn by the VVS agent's method (Danish labels).</p></div></a>
 <a class="card" href="electrical/schematic.svg"><img src="electrical/schematic.svg" alt="" style="object-fit: contain; background: #fff"><div><h2>Electrical panel diagram</h2><p>The same house's distribution board as a single-line diagram: supply, meter, SPD, RCDs and every circuit with breaker, phase and cable. Generated from the BIM model with <code>bim.py panel</code> and checked with <code>el.py</code> (Danish labels).</p></div></a>
 <a class="card" href="fem/"><img src="fem.png" alt=""><div><h2>FEM model</h2><p>The same house, with walls and slabs as shell elements: stresses, forces and deflection per load combination (Danish UI).</p></div></a>
@@ -88,6 +90,10 @@ def build(out: pathlib.Path):
     # south (segment .1) and west (.4) facades on every storey and the south roof face see-through, so the inside shows
     run(BIM, "export", work / "hus.ifc", "--out", out / "bim/hus.glb", "--transparent", "*-YV.1", "*-YV.4", "TAG1.side1")
     (out / "bim/index.html").write_text(BIM_PAGE.format(mv=MODEL_VIEWER, style=STYLE, repo=REPO), encoding="utf-8")
+    case = work / "example-house" / "bim"          # the case folder's name is the page's heading
+    case.mkdir(parents=True)
+    shutil.copy(BIM_SPEC, case / "model.yaml")
+    run(BIM, "snapshot", case, "--out", out / "phone")
     shutil.copy(FEM_SPEC, work / "fem.yaml")
     run(FEM, "calc", work / "fem.yaml", "--out", work)
     run(FEM, "view", work / "fem.yaml", "--out", work, "--cdn")
@@ -101,12 +107,31 @@ def build(out: pathlib.Path):
     (out / "electrical").mkdir()
     shutil.copy(EL_DIAGRAM, out / "electrical/schematic.svg")
     (out / "index.html").write_text(INDEX_PAGE.format(style=STYLE, repo=REPO), encoding="utf-8")
-    for name in ("bim.png", "fem.png"):
+    for name in ("bim.png", "fem.png", "phone.png"):
         if (IMG / name).exists():
             shutil.copy(IMG / name, out / name)
     shutil.rmtree(work)
     (out / ".nojekyll").touch()
     print(f"SIDE {out}")
+
+
+def phone_thumbnail(p, base: str):
+    """The phone view with a wall selected and measured from: its dimensions' box, and the distance to a tapped edge."""
+    try:
+        b = p.chromium.launch()
+    except Exception:
+        b = p.chromium.launch(channel="chrome")
+    pg = b.new_context(viewport={"width": 390, "height": 780}, device_scale_factor=2, has_touch=True, is_mobile=True,
+                       color_scheme="light").new_page()
+    pg.goto(f"{base}/phone/", wait_until="domcontentloaded")
+    pg.wait_for_function("window.__bim && window.__bim.ready", timeout=60000)
+    box = pg.locator("#view canvas").bounding_box()
+    tap = lambda fx, fy: (pg.touchscreen.tap(box["x"] + box["width"] * fx, box["y"] + box["height"] * fy), pg.wait_for_timeout(600))  # noqa: E731
+    tap(0.35, 0.53)                 # the ground floor's front wall
+    pg.click("#measure")
+    tap(0.42, 0.74)                 # the foot of the cellar wall below it
+    pg.screenshot(path=str(IMG / "phone.png"))
+    b.close()
 
 
 def thumbnails(out: pathlib.Path):
@@ -144,10 +169,11 @@ def thumbnails(out: pathlib.Path):
         pg.goto(f"{base}/electrical/schematic.svg")
         pg.screenshot(path=str(IMG / "electrical.png"))
         b.close()
+        phone_thumbnail(p, base)
     srv.shutdown()
-    for name in ("bim.png", "fem.png"):
+    for name in ("bim.png", "fem.png", "phone.png"):
         shutil.copy(IMG / name, out / name)
-    print(f"BILLEDER {IMG}/bim.png, {IMG}/fem.png, {IMG}/plumbing.png, {IMG}/electrical.png")
+    print(f"BILLEDER {IMG}/bim.png, {IMG}/fem.png, {IMG}/plumbing.png, {IMG}/electrical.png, {IMG}/phone.png")
 
 
 def main():

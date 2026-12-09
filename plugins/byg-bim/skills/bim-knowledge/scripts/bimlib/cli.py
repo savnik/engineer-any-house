@@ -155,6 +155,11 @@ def _serve(a):
     return serve(pathlib.Path(a.bim_dir), port=a.port, open_browser=not a.no_browser)
 
 
+def _snapshot(a):
+    from .snapshot import snapshot
+    return snapshot(pathlib.Path(a.bim_dir), a.out, single=a.single)
+
+
 def _selection(a):
     from .server import print_selection
     return print_selection(pathlib.Path(a.bim_dir))
@@ -220,6 +225,9 @@ def main(argv):
     x = sp.add_parser("serve", help="lokal 3D-visning med live opdatering og klik-valg af elementer")
     x.add_argument("bim_dir", help="sagens bim-mappe (med model.yaml)"); x.add_argument("--port", type=int, default=8765)
     x.add_argument("--no-browser", action="store_true"); x.set_defaults(fn=_serve)
+    x = sp.add_parser("snapshot", help="hovedmodellen som telefonvisning i out/phone/ (offentliggøres med skill 'publish')")
+    x.add_argument("bim_dir"); x.add_argument("--out"); x.add_argument("--single", action="store_true")
+    x.set_defaults(fn=_snapshot)
     x = sp.add_parser("selection", help="de elementer, der er valgt i visningen (bim.py serve)")
     x.add_argument("bim_dir"); x.set_defaults(fn=_selection)
     x = sp.add_parser("property-card"); x.add_argument("model"); x.add_argument("--check", action="store_true")
