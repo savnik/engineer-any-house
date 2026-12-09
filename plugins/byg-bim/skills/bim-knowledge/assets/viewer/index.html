@@ -82,13 +82,14 @@
     <button id="hide" title="Skjul de valgte elementer (H eller Ctrl+H)">Skjul valgte</button>
     <button id="showall" title="Vis alle skjulte elementer (Shift+H eller Ctrl+Shift+H)">Vis alle</button>
     <button id="measure" title="Målebånd: klik på to punkter (hjørne, kant eller flade) og få afstanden i mm (M)">Målebånd</button>
+    <label id="msquarewrap" hidden title="Mål vinkelret på den flade, der klikkes på, i stedet for punkt til punkt (P)"><input type="checkbox" id="msquare"> Vinkelret</label>
     <label title="Alt andet end det valgte og det ændrede bliver gennemsigtigt (G)"><input type="checkbox" id="ghost"> Fremhæv valg og ændringer</label>
     <span class="legend"><span style="background:var(--sel)"></span>valgt <span style="background:var(--chg);margin-left:8px"></span>ændret i forslaget</span>
     <span id="status">Forbinder …</span>
     <button id="review" title="Vis forskellen mellem forslaget og hovedmodellen i 3D (R)">Review</button>
     <button id="approve" title="Godkend forslaget og flet det ind i hovedmodellen">Approve</button>
   </header>
-  <div id="view"><div class="mk" id="msnap" hidden></div><div class="mk" id="mA" hidden></div><div class="mk" id="mB" hidden></div><div id="mlabel" hidden></div><div id="hint">Klik: vælg (klik igen: fravælg) · Ctrl-klik (eller Shift): flere · Piletaster: flyt (Alt+↑↓: frem/tilbage, Shift: hurtigt) · Dobbeltklik: drej om punktet · Hjul: zoom i kameraets retning (Shift: hurtigt) · Esc: ryd · Ctrl/⌘+Z: fortryd (Shift: gentag) · Ctrl/⌘+C: kopiér til chatten · H / Ctrl+H: skjul valgte (Shift: vis alle) · G: fremhæv · M: målebånd · R: review · F: vis hele · træk: drej · højreklik-træk: flyt</div></div>
+  <div id="view"><div class="mk" id="msnap" hidden></div><div class="mk" id="mA" hidden></div><div class="mk" id="mB" hidden></div><div id="mlabel" hidden></div><div id="hint">Klik: vælg (klik igen: fravælg) · Ctrl-klik (eller Shift): flere · Piletaster: flyt (Alt+↑↓: frem/tilbage, Shift: hurtigt) · Dobbeltklik: drej om punktet · Hjul: zoom i kameraets retning (Shift: hurtigt) · Esc: ryd · Ctrl/⌘+Z: fortryd (Shift: gentag) · Ctrl/⌘+C: kopiér til chatten · H / Ctrl+H: skjul valgte (Shift: vis alle) · G: fremhæv · M: målebånd (P: vinkelret på flade) · R: review · F: vis hele · træk: drej · højreklik-træk: flyt</div></div>
   <aside>
     <div class="copybox"><div id="msg" hidden></div><button class="copyicon" data-copy="msg" title="Kopiér beskeden" hidden></button></div>
     <details id="diffwrap" hidden><summary><h2 id="diffhead">Ændringer mod hovedmodellen</h2></summary><div id="diff"></div></details>
@@ -499,9 +500,10 @@ renderer.domElement.addEventListener("dblclick", (e) => {
 // ------------------------------------------------------------ measuring tape
 // With the tool on (button or M), two clicks give the straight distance between two points in mm; the line stays until
 // the next measurement, Esc or the tool is turned off. A point snaps to a corner, else to an edge, else it lies on the
-// face under the cursor. Against a face the tape is perpendicular: the face end moves to the foot of the normal from the
-// other point (on the face's plane), so edge → face and face → face give the clear distance. Only the view: nothing is saved and nothing reaches the model. The glb is in metres.
-const M = S.measure = { on: false, a: null, b: null, hover: null, prev: null };
+// face under the cursor. That is point to point, as in the usual BIM viewers. With "Vinkelret" on (P) the tape is
+// perpendicular against a face: the face end moves to the foot of the normal from the other point (on the face's plane),
+// so edge → face and face → face give the clear distance. Only the view: nothing is saved and nothing reaches the model. The glb is in metres.
+const M = S.measure = { on: false, square: false, a: null, b: null, hover: null, prev: null };
 const SNAP_PX = { hjoerne: 10, kant: 7 };
 const SNAP_LABEL = { hjoerne: "hjørne", kant: "kant", flade: "flade" };
 const TAPE = 0xbe123c;
@@ -559,9 +561,11 @@ function snapAt(clientX, clientY) {
 }
 M.snapAt = snapAt;
 
-// The two ends of the tape. A face end is moved to the foot of the perpendicular from the other end; with two faces
-// the second one decides.
+// The two ends of the tape: the clicked points, or with "Vinkelret" on a face end is moved to the foot of the
+// perpendicular from the other end (with two faces the second one decides).
+const squared = (a, b) => M.square && (a.kind === "flade" || b.kind === "flade");
 function tape(a, b) {
+  if (!squared(a, b)) return [a.point, b.point];
   const foot = (pt, f) => pt.clone().addScaledVector(f.normal, -pt.clone().sub(f.point).dot(f.normal));
   if (b.kind === "flade") return [a.point, foot(a.point, b)];
   if (a.kind === "flade") return [foot(b.point, a), b.point];
@@ -630,8 +634,11 @@ function setMeasure(on) {
   M.on = on; M.a = M.b = M.hover = M.prev = null;
   $("measure").classList.toggle("on", on);
   view.classList.toggle("measuring", on);
+  $("msquarewrap").hidden = !on;
   renderMeasure();
 }
+function setSquare(on) { M.square = on; $("msquare").checked = on; renderMeasure(); }
+$("msquare").onchange = (e) => setSquare(e.target.checked);
 function clearMeasure() { M.a = M.b = M.hover = M.prev = null; renderMeasure(); }
 
 function measureClick(e) {
@@ -651,7 +658,7 @@ function renderMeasure() {
   if (!M.a) { $("meas").innerHTML = '<span class="meta">Klik på det første punkt – et hjørne, en kant eller en flade.</span>'; return; }
   if (!M.b) { $("meas").innerHTML = `<span class="meta">Fra ${end(M.a)}. Klik på det andet punkt (Esc: forfra).</span>`; return; }
   const [p, q] = tape(M.a, M.b);
-  const square = M.a.kind === "flade" || M.b.kind === "flade";
+  const square = squared(M.a, M.b);
   const flat = Math.round(Math.hypot(q.x - p.x, q.z - p.z) * 1000), rise = Math.round(Math.abs(q.y - p.y) * 1000);
   $("meas").innerHTML = `<b>${mm(p, q)} mm</b><div class="meta">vandret ${flat} mm · lodret ${rise} mm</div>
     <div class="meta">fra ${end(M.a)} til ${end(M.b)}${square ? " – vinkelret på fladen" : ""}</div>`;
@@ -773,6 +780,7 @@ window.addEventListener("keydown", (e) => {
   // Esc with the tape: first drop the measurement, then put the tool away. Otherwise it clears the selection.
   if (e.key === "Escape") { if (M.on) { M.a ? clearMeasure() : setMeasure(false); } else record(() => S.selected.clear()); }
   if (e.key.toLowerCase() === "m") setMeasure(!M.on);
+  if (e.key.toLowerCase() === "p" && M.on) setSquare(!M.square);
   if (e.key.toLowerCase() === "r" && !e.shiftKey) { S.review ? exitReview() : enterReview(); }
   if (e.key.toLowerCase() === "h") e.shiftKey ? showAll() : hideSelected();
   if (e.key.toLowerCase() === "f") fit();

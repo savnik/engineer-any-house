@@ -128,7 +128,10 @@ def test_measuring_tape_snaps_to_corners_and_shows_mm(site, page):
     assert f"{expected} mm" in page.inner_text("#meas") and "hjørne" in page.inner_text("#meas")
     assert page.evaluate("[__bim.measure.a.kind, __bim.measure.b.kind]") == ["hjoerne", "hjoerne"]
     assert not _state(page)["selected"]                        # the tool measures; it does not select
-    # Against a face the tape is perpendicular: the face end is the foot of the normal from the other point.
+    # Point to point is the default; with "Vinkelret" on (P) the face end is the foot of the normal from the other point.
+    assert page.evaluate("!__bim.measure.square") and page.is_visible("#msquarewrap")
+    page.keyboard.press("p")
+    assert page.evaluate("__bim.measure.square && document.getElementById('msquare').checked")
     off = page.evaluate("""() => { const r = document.querySelector('#view canvas').getBoundingClientRect(), M = __bim.measure;
       for (let x = r.left + 40; x < r.right - 40; x += 9) for (let y = r.top + 40; y < r.bottom - 40; y += 9) {
         const f = M.snapAt(x, y);
@@ -138,6 +141,9 @@ def test_measuring_tape_snaps_to_corners_and_shows_mm(site, page):
         return [d.clone().cross(f.normal).length() / d.length(), Math.abs(q.clone().sub(f.point).dot(f.normal))]; }
       return null; }""")
     assert off and off[0] < 1e-6 and off[1] < 1e-6
+    page.keyboard.press("p")
+    assert page.evaluate("(() => { const M = __bim.measure, f = { kind: 'flade', point: M.b.point, normal: M.b.point.clone().normalize() };"
+                         " const [p, q] = M.tape(M.a, f); return p === M.a.point && q === f.point; })()")
     # What the cursor has hold of glows green: a face (fill and rim) or an edge (lines only).
     page.keyboard.press("Escape")       # start over, so the cursor's own point is the only glow
     for kind, fills in (("flade", 1), ("kant", 0)):
