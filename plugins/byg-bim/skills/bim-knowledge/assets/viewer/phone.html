@@ -7,8 +7,9 @@
 <title>BIM-model</title>
 <meta name="claude:search" content="3D-visning af en bygningsmodel (BIM) til telefonen. Drej, zoom og flyt modellen med fingrene, tryk på en bygningsdel for at se dens mål og data, og mål afstanden mellem to punkter. Etager kan slås til og fra. Også kaldet telefonvisning, modelviewer eller IFC-viewer.">
 <style>
-  /* Layout: one screen. Top bar, the model, a panel under it (beside it on a wide screen). The panel has a fixed share
-     of the height: a selection must not resize the view and move the buttons under the finger. */
+  /* Layout on a phone: top bar, the model at a fixed share of the screen height, every button in a bar just below it,
+     and the details below that – the page scrolls down to them. The model's box never changes size, so a tap can
+     not move a button under the finger. On a wide screen the buttons and details sit beside the model. */
   :root {
     --bg:#eef0ee; --panel:#ffffff; --line:#d3d8d4; --ink:#161a18; --muted:#5d6661; --accent:#0b6bcb; --accent-ink:#ffffff;
     --measure:#c2410c; --warn:#9a3412; --chip:#e6eae7;
@@ -28,26 +29,28 @@
   }
   * { box-sizing: border-box; }
   html, body { margin:0; height:100%; }
-  body { font: 15px/1.4 var(--font); color:var(--ink); background:var(--bg); overflow:hidden; }
-  #app { display:grid; grid-template-rows:auto minmax(0, 3fr) minmax(0, 2fr); height:100%; }
+  body { font: 15px/1.4 var(--font); color:var(--ink); background:var(--panel); overflow-x:hidden; overflow-y:auto; }
+  #app { min-height:100%; }
   header { display:flex; align-items:baseline; gap:10px; flex-wrap:wrap; background:var(--panel); border-bottom:1px solid var(--line);
            padding: calc(8px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right)) 8px calc(16px + env(safe-area-inset-left)); }
   header h1 { font-size:16px; margin:0; overflow-wrap:anywhere; }
   #built { color:var(--muted); font-size:13px; font-variant-numeric: tabular-nums; }
-  #view { position:relative; overflow:hidden; min-height:0; touch-action:none; }
+  #view { position:relative; overflow:hidden; height:58vh; height:58svh; min-height:240px; background:var(--bg); touch-action:none; }
   #view canvas { display:block; }
-  #tools { position:absolute; left:0; right:0; bottom:10px; display:flex; gap:8px; justify-content:center; flex-wrap:wrap; padding:0 16px; pointer-events:none; }
+  #tools { display:flex; flex-direction:column; gap:8px; background:var(--panel); border-top:1px solid var(--line); border-bottom:1px solid var(--line);
+           padding: 10px calc(16px + env(safe-area-inset-right)) 10px calc(16px + env(safe-area-inset-left)); }
+  .bar { display:flex; gap:8px; flex-wrap:wrap; }
+  .bar button { flex:1 1 auto; }
   button { font:inherit; color:var(--ink); background:var(--panel); border:1px solid var(--line); border-radius:10px;
            min-height:44px; padding:8px 14px; cursor:pointer; }
   button:focus-visible, input:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
-  #tools button { pointer-events:auto; box-shadow:0 1px 4px #0003; }
   button[aria-pressed="true"] { background:var(--accent); color:var(--accent-ink); border-color:var(--accent); font-weight:600; }
   button.primary { background:var(--accent); color:var(--accent-ink); border-color:var(--accent); font-weight:600; }
   .dot { position:absolute; width:14px; height:14px; margin:-7px 0 0 -7px; border-radius:50%; background:var(--measure);
          border:2px solid var(--panel); pointer-events:none; }
   #mlabel { position:absolute; transform:translate(-50%, -150%); background:var(--measure); color:#fff; font-weight:700;
             padding:3px 9px; border-radius:8px; pointer-events:none; white-space:nowrap; font-variant-numeric: tabular-nums; }
-  #panel { background:var(--panel); border-top:1px solid var(--line); overflow:auto; display:flex; flex-direction:column; gap:10px;
+  #panel { background:var(--panel); display:flex; flex-direction:column; gap:10px;
            padding: 12px calc(16px + env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left)); }
   #panel h2 { font-size:17px; margin:0; overflow-wrap:anywhere; }
   #panel p { margin:0; }
@@ -59,16 +62,17 @@
   dt { color:var(--muted); } dd { margin:0; font-weight:600; }
   .big { font-size:26px; font-weight:700; font-variant-numeric: tabular-nums; }
   pre { margin:0; white-space:pre-wrap; overflow-wrap:anywhere; background:var(--chip); border-radius:8px; padding:8px; font:12.5px/1.45 var(--mono); }
-  .row { display:flex; gap:8px; flex-wrap:wrap; }
-  .row button { flex:1 1 auto; }
   #storeys { display:flex; flex-direction:column; }
   #storeys label { display:flex; align-items:center; gap:10px; min-height:44px; }
   #storeys input { width:22px; height:22px; }
   [hidden] { display:none !important; }
   @media (min-width: 800px) {
-    #app { grid-template-rows:auto minmax(0, 1fr); grid-template-columns:minmax(0, 1fr) 360px; }
+    body { overflow:hidden; }
+    #app { display:grid; grid-template-rows:auto minmax(0, 1fr); grid-template-columns:minmax(0, 1fr) 360px; height:100%; }
     header { grid-column:1 / 3; }
-    #panel { border-top:0; border-left:1px solid var(--line); }
+    #view { height:auto; min-height:0; }
+    #side { overflow:auto; border-left:1px solid var(--line); background:var(--panel); }
+    #tools { border-top:0; }
   }
 </style>
 <script type="importmap">
@@ -83,16 +87,25 @@
   <header><h1 id="name">BIM-model</h1><span id="built">Henter modellen …</span></header>
   <div id="view">
     <div class="dot" id="dotA" hidden></div><div class="dot" id="dotB" hidden></div><div id="mlabel" hidden></div>
-    <div id="tools">
-      <button id="fit" type="button">Vis hele</button>
-      <button id="measure" type="button" aria-pressed="false">Mål</button>
-      <button id="storeybtn" type="button" aria-pressed="false">Etager</button>
-      <button id="ghost" type="button" aria-pressed="false">Fremhæv</button>
-      <button id="undo" type="button" hidden>Fortryd</button>
-      <button id="showall" type="button" hidden>Vis skjulte</button>
-    </div>
   </div>
-  <div id="panel" aria-live="polite"></div>
+  <div id="side">
+    <div id="tools">
+      <div class="bar">
+        <button id="fit" type="button">Vis hele</button>
+        <button id="measure" type="button" aria-pressed="false">Mål</button>
+        <button id="storeybtn" type="button" aria-pressed="false">Etager</button>
+        <button id="ghost" type="button" aria-pressed="false">Fremhæv</button>
+      </div>
+      <div class="bar" id="actions" hidden>
+        <button id="copy" type="button" class="primary" hidden>Kopiér til chatten</button>
+        <button id="hidesel" type="button" hidden>Skjul</button>
+        <button id="again" type="button" hidden>Nyt mål</button>
+        <button id="undo" type="button" hidden>Fortryd</button>
+        <button id="showall" type="button" hidden>Vis skjulte</button>
+      </div>
+    </div>
+    <div id="panel" aria-live="polite"></div>
+  </div>
 </div>
 <!--BIM-DATA-->
 <script type="module">
@@ -210,19 +223,29 @@ function applyStyles() {
                : ghost ? (m.userData.ghostMat ??= ghostMat(m.userData.base)) : m.userData.base;
     m.visible = !(info && (S.hidden.has(info.tag) || S.hiddenStoreys.has(info.etage)));
   }
-  $("showall").hidden = !S.hidden.size;
-  $("undo").hidden = !undo.length;
   $("ghost").setAttribute("aria-pressed", S.ghost);
+  syncActions();
   scheduleSave();
+}
+// The second bar holds what can be done right now: with the selection, with a finished measurement, and undo.
+function syncActions() {
+  const measured = S.mode === "measure" && S.points.length === 2, picked = S.mode !== "measure" && S.selected.size > 0;
+  if (!$("copy").dataset.flash) $("copy").textContent = measured ? "Kopiér målet" : "Kopiér til chatten";
+  $("copy").hidden = !(measured || picked);
+  $("hidesel").hidden = !picked;
+  $("again").hidden = !measured;
+  $("undo").hidden = !undo.length;
+  $("showall").hidden = !S.hidden.size;
+  $("actions").hidden = [...$("actions").children].every((b) => b.hidden);
 }
 
 // Undo of view actions (selection, hide, show hidden, storeys, highlight). Only the view: the model is never changed here.
 const undo = [];
-const snap = () => JSON.stringify({ hidden: [...S.hidden], storeys: [...S.hiddenStoreys], selected: [...S.selected], ghost: S.ghost });
+const viewState = () => JSON.stringify({ hidden: [...S.hidden], storeys: [...S.hiddenStoreys], selected: [...S.selected], ghost: S.ghost });
 function record(fn) {
-  const before = snap();
+  const before = viewState();
   fn();
-  if (snap() !== before) { undo.push(before); if (undo.length > 100) undo.shift(); }
+  if (viewState() !== before) { undo.push(before); if (undo.length > 100) undo.shift(); }
   applyStyles(); render();
 }
 function undoLast() {
@@ -234,26 +257,80 @@ function undoLast() {
 
 // ------------------------------------------------------------ picking
 const ray = new THREE.Raycaster(), ptr = new THREE.Vector2();
-function pick(x, y, touch) {
+function aim(x, y) {
   const r = renderer.domElement.getBoundingClientRect();
   ptr.set(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1);
   ray.setFromCamera(ptr, camera);
-  const hits = ray.intersectObjects(S.meshes.filter((m) => m.visible), false);
-  // With the rest see-through, a tap goes through it to a selected element behind.
-  const hit = (ghostOn() && hits.find((h) => h.object.userData.info && S.selected.has(h.object.userData.info.tag))) || hits[0];
-  if (!hit) return null;
-  // Snap to the nearest corner of the face that was hit, when it is within a finger's (or cursor's) reach on the
-  // screen: a measurement between two corners is exact, one between two points on a surface is where the finger landed.
-  const pos = hit.object.geometry.attributes.position, reach = touch ? 24 : 12;
-  let point = hit.point.clone(), best = reach, snapped = false;
-  for (const i of hit.face ? [hit.face.a, hit.face.b, hit.face.c] : []) {
-    const v = new THREE.Vector3().fromBufferAttribute(pos, i).applyMatrix4(hit.object.matrixWorld);
-    const p = v.clone().project(camera);
-    const d = Math.hypot((p.x + 1) / 2 * r.width + r.left - x, (1 - p.y) / 2 * r.height + r.top - y);
-    if (d < best) { best = d; point = v; snapped = true; }
-  }
-  return { point, snapped, info: hit.object.userData.info, surface: hit.point.clone() };
+  return r;
 }
+const visible = () => S.meshes.filter((m) => m.visible);
+// With the rest see-through, a tap goes through it to a selected element behind.
+const solid = (list) => (ghostOn() ? list.filter((m) => m.userData.info && S.selected.has(m.userData.info.tag)) : list);
+
+// Selecting: the surface under the finger.
+function pick(x, y) {
+  aim(x, y);
+  const list = visible();
+  const hit = ray.intersectObjects(solid(list), false)[0] || ray.intersectObjects(list, false)[0];
+  return hit ? { point: hit.point.clone(), kind: "flade", info: hit.object.userData.info } : null;
+}
+
+// Measuring: the point snaps to the nearest corner within a finger's (or cursor's) reach on the screen, otherwise to
+// the nearest edge, otherwise it is the point on the surface. The finger does not have to hit the element itself: a
+// tap just outside an edge still snaps to it. Corners and edges come from the geometry's hard edges (no diagonals
+// across a flat face) and must be in sight – an edge behind a wall is not taken.
+const edgesOf = (m) => (m.geometry.userData.edges ??= new THREE.EdgesGeometry(m.geometry, 20).attributes.position);
+const occ = new THREE.Raycaster();
+function snap(x, y, touch) {
+  const r = aim(x, y), list = visible(), front = solid(list);
+  return snapIn(front, x, y, r, touch ? 26 : 12) || (front.length !== list.length ? snapIn(list, x, y, r, touch ? 26 : 12) : null);
+}
+function snapIn(list, x, y, r, reach) {
+  const off = (v) => {                       // distance on the screen from the tap, null when outside the view
+    const p = v.clone().project(camera);
+    return p.z > 1 || p.z < -1 ? null : Math.hypot((p.x + 1) / 2 * r.width + r.left - x, (1 - p.y) / 2 * r.height + r.top - y);
+  };
+  const perPx = 2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) / r.height;   // metres per pixel at 1 m
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), onSeg = new THREE.Vector3(), ball = new THREE.Sphere();
+  const corners = [], edges = [];
+  for (const m of list) {
+    if (!m.geometry.boundingSphere) m.geometry.computeBoundingSphere();
+    ball.copy(m.geometry.boundingSphere).applyMatrix4(m.matrixWorld);
+    const far = ray.ray.origin.distanceTo(ball.center) + ball.radius;
+    if (ray.ray.distanceToPoint(ball.center) > ball.radius + reach * perPx * far * 1.5) continue;
+    const pos = edgesOf(m);
+    for (let i = 0; i < pos.count; i += 2) {
+      a.fromBufferAttribute(pos, i).applyMatrix4(m.matrixWorld); b.fromBufferAttribute(pos, i + 1).applyMatrix4(m.matrixWorld);
+      ray.ray.distanceSqToSegment(a, b, undefined, onSeg);
+      const d = off(onSeg);
+      if (d === null || d > reach) continue;
+      const da = off(a), db = off(b);
+      if (da !== null && da <= reach) corners.push({ d: da, kind: "hjørne", point: a.clone(), mesh: m });
+      if (db !== null && db <= reach) corners.push({ d: db, kind: "hjørne", point: b.clone(), mesh: m });
+      edges.push({ d, kind: "kant", point: onSeg.clone(), mesh: m });
+    }
+  }
+  const inSight = (c) => {
+    const dist = camera.position.distanceTo(c.point);
+    occ.set(camera.position, c.point.clone().sub(camera.position).normalize());
+    const first = occ.intersectObjects(list, false)[0];
+    return !first || first.distance >= dist - Math.max(0.01, dist * 0.003);
+  };
+  // Nearest first, one per place: a corner is the end of several edges and of the elements that meet there, and a
+  // hidden corner must not use up the tries before the one in sight.
+  const nearest = (list) => {
+    const seen = new Set();
+    return list.sort((p, q) => p.d - q.d).filter((c) => {
+      const key = c.point.toArray().map((v) => Math.round(v * 1000)).join(",");
+      return !seen.has(key) && seen.add(key);
+    }).slice(0, 12);
+  };
+  const best = [...nearest(corners), ...nearest(edges)].find(inSight);
+  if (best) return { point: best.point, kind: best.kind, info: best.mesh.userData.info };
+  const hit = ray.intersectObjects(list, false)[0];
+  return hit ? { point: hit.point.clone(), kind: "flade", info: hit.object.userData.info } : null;
+}
+S.snap = snap;
 
 // A tap: one finger (or the mouse) down and up at the same place. A drag or a two-finger gesture moves the camera.
 // Holding the finger still on an element adds it to the selection, or takes it out (the phone's Ctrl-click).
@@ -265,10 +342,9 @@ renderer.domElement.addEventListener("pointerdown", (e) => {
   down.set(e.pointerId, d);
   clearTimeout(holdTimer);
   if (gesture || e.button > 0) return;
-  const touch = e.pointerType === "touch";
   holdTimer = setTimeout(() => {
     if (!down.has(e.pointerId) || d.moved || gesture || !S.ready || S.mode === "measure") return;
-    const hit = pick(d.x, d.y, touch);
+    const hit = pick(d.x, d.y);
     if (!hit || !hit.info) return;
     d.held = true;
     navigator.vibrate?.(10);
@@ -295,10 +371,10 @@ renderer.domElement.addEventListener("contextmenu", (e) => e.preventDefault());
 renderer.domElement.addEventListener("touchend", (e) => e.preventDefault(), { passive: false });
 
 function tap(x, y, touch) {
-  const hit = pick(x, y, touch), now = performance.now();
+  const hit = S.mode === "measure" ? snap(x, y, touch) : pick(x, y), now = performance.now();
   // Double tap: turn around the point (the view direction is kept).
   if (hit && lastTap && now - lastTap.t < 350 && Math.hypot(x - lastTap.x, y - lastTap.y) < 30) {
-    camera.position.add(hit.surface.clone().sub(controls.target)); controls.target.copy(hit.surface);
+    camera.position.add(hit.point.clone().sub(controls.target)); controls.target.copy(hit.point);
     lastTap = null; scheduleSave();
     return;
   }
@@ -307,7 +383,7 @@ function tap(x, y, touch) {
     if (!hit) return;
     if (S.points.length >= 2) S.points = [];
     S.points.push(hit);
-    drawMeasure(); render();
+    drawMeasure(); render(); syncActions();
     return;
   }
   if (S.mode === "storeys") setMode("info");
@@ -347,10 +423,10 @@ function setMode(mode) {
   if (S.mode !== "measure") S.points = [];
   $("measure").setAttribute("aria-pressed", S.mode === "measure");
   $("storeybtn").setAttribute("aria-pressed", S.mode === "storeys");
-  drawMeasure(); render();
+  drawMeasure(); render(); syncActions();
 }
 
-const where = (p) => (p.info ? p.info.tag : "modellen") + (p.snapped ? " (hjørne)" : " (flade)");
+const where = (p) => (p.info ? p.info.tag : "modellen") + ` (${p.kind})`;
 function measureText() {
   const d = distance();
   return `Målt i BIM-modellen (${S.data.navn}, kopi fra ${S.data.bygget}): ${mm(d.total)} fra ${where(S.points[0])} til ${where(S.points[1])}`
@@ -362,18 +438,20 @@ function elementText(items) {
     + `${d.id && d.id !== d.tag ? `, spec-element ${d.id}` : ""})`).join("; ");
 }
 
+const LOOSE = { flade: "Et punkt på en flade ligger, hvor fingeren ramte.",
+                kant: "Et punkt på en kant ligger præcist på kanten, men langs den, hvor fingeren ramte." };
 function render() {
   if (S.mode === "measure") {
     const d = distance();
+    const loose = ["flade", "kant"].filter((k) => S.points.some((p) => p.kind === k)).map((k) => LOOSE[k]);
     panel.innerHTML = d ? `
       <div class="big">${mm(d.total)}</div>
       <dl><dt>Vandret</dt><dd>${mm(d.level)}</dd><dt>Lodret</dt><dd>${mm(d.vertical)}</dd>
           <dt>Fra</dt><dd>${esc(where(S.points[0]))}</dd><dt>Til</dt><dd>${esc(where(S.points[1]))}</dd></dl>
-      ${S.points.every((p) => p.snapped) ? "" : '<p class="warn">Et punkt på en flade ligger, hvor fingeren ramte. Tryk tæt på et hjørne for et præcist mål.</p>'}
-      <p class="muted">Målet er modellens. Tjek elementets kilde, før du skærer efter det.</p>
-      <div class="row"><button type="button" data-do="copy-measure" class="primary">Kopiér målet</button><button type="button" data-do="again">Nyt mål</button></div>`
-      : `<h2>Mål en afstand</h2><p>${S.points.length ? "Tryk på det andet punkt." : "Tryk på det første punkt."}
-         Punktet hopper til det nærmeste hjørne. Zoom ind for at ramme præcist.</p>`;
+      ${loose.length ? `<p class="warn">${loose.join(" ")} Tryk tæt på et hjørne for et helt præcist mål.</p>` : ""}
+      <p class="muted">Målet er modellens. Tjek elementets kilde, før du skærer efter det.</p>`
+      : `<h2>Mål en afstand</h2><p>${S.points.length ? `Første punkt: ${esc(where(S.points[0]))}. Tryk på det andet punkt.` : "Tryk på det første punkt."}</p>
+         <p class="muted">Punktet hopper til det nærmeste hjørne, ellers til den nærmeste kant. Zoom ind for at ramme præcist.</p>`;
     return;
   }
   if (S.mode === "storeys") {
@@ -394,8 +472,7 @@ function render() {
     panel.innerHTML = `
       <h2>${items.length} dele valgt</h2>
       <div class="chips">${items.map((x) => `<span class="chip">${esc(x.tag)}</span>`).join("")}</div>
-      <p class="muted">Hold fingeren på en del for at tilføje eller fjerne den. Et almindeligt tryk vælger kun den ene.</p>${see}
-      <div class="row"><button type="button" data-do="copy-element" class="primary">Kopiér til chatten</button><button type="button" data-do="hide">Skjul</button></div>`;
+      <p class="muted">Hold fingeren på en del for at tilføje eller fjerne den. Et almindeligt tryk vælger kun den ene.</p>${see}`;
     return;
   }
   panel.innerHTML = `
@@ -403,25 +480,18 @@ function render() {
     <div class="chips"><span class="chip">${esc(cls(d.klasse))}</span><span class="chip">etage ${esc(d.etage)}</span>
       ${d.status ? `<span class="chip">${esc(d.status)}</span>` : ""}</div>
     ${quantities(d.maengder || {})}
-    ${d.spec ? `<pre>${esc(d.spec)}</pre>` : '<p class="muted">Genereret element uden egen linje i modellen.</p>'}${see}
-    <div class="row"><button type="button" data-do="copy-element" class="primary">Kopiér til chatten</button><button type="button" data-do="hide">Skjul</button></div>`;
+    ${d.spec ? `<pre>${esc(d.spec)}</pre>` : '<p class="muted">Genereret element uden egen linje i modellen.</p>'}${see}`;
 }
 
 async function copy(text, btn) {
-  const label = btn.textContent;
   try { await navigator.clipboard.writeText(text); btn.textContent = "Kopieret"; }
   catch { btn.textContent = "Kunne ikke kopiere"; }
-  setTimeout(() => { btn.textContent = label; }, 1400);
+  btn.dataset.flash = "1";
+  setTimeout(() => { delete btn.dataset.flash; syncActions(); }, 1400);
 }
-panel.addEventListener("click", (e) => {
-  const btn = e.target.closest("button[data-do]");
-  if (!btn) return;
-  const action = btn.dataset.do;
-  if (action === "copy-measure") copy(measureText(), btn);
-  if (action === "copy-element") copy(elementText(chosen()), btn);
-  if (action === "again") { S.points = []; drawMeasure(); render(); }
-  if (action === "hide") hideSelected();
-});
+$("copy").onclick = () => copy(S.mode === "measure" ? measureText() : elementText(chosen()), $("copy"));
+$("again").onclick = () => { S.points = []; drawMeasure(); render(); syncActions(); };
+$("hidesel").onclick = () => hideSelected();
 function hideSelected() { record(() => { for (const t of S.selected) S.hidden.add(t); S.selected.clear(); }); }
 panel.addEventListener("change", (e) => {
   const id = e.target.dataset.storey;

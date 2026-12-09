@@ -30,7 +30,7 @@ Siden lægges i brugerens egen claude.ai-konto som en privat Artifact. Den indeh
    - Findes Artifacten ikke længere, så sig det, og spørg, om der skal oprettes en ny. Opret den kun på et ja, og overskriv det gemte link.
    - Offentliggør aldrig uden `slug`, mens der er et gemt link – det giver en visning nummer to.
 4. **Der er intet gemt link:** sig, hvad der lægges op (se ovenfor). Offentliggør de to filer (som `index.html` og `model.json`) som en ny Artifact med titlen `BIM <sagsmappens navn>` og ikonet `house`. Skriv svaret til `<bim-mappe>/published.json` som `{"url": "…", "slug": "…"}`, og fortæl brugeren, at filen holder linket: slettes den, opdateres kopien ikke længere, og næste kørsel opretter en ny.
-5. **Svar kort:** linket, antal elementer og tidspunktet fra udskriften, og at siden åbnes i Claude-appen på telefonen under Artifacts. Første gang desuden: én finger drejer, to fingre zoomer og flytter, tryk viser bygningsdelens data, hold fingeren på en del for at vælge flere, **Fremhæv** gør resten gennemsigtigt, **Fortryd** tager sidste valg eller skjul tilbage, og **Mål** måler mellem to tryk (punktet hopper til nærmeste hjørne). Mål fra modellen er kun så gode som elementets kilde.
+5. **Svar kort:** linket, antal elementer og tidspunktet fra udskriften, og at siden åbnes i Claude-appen på telefonen under Artifacts. Første gang desuden: én finger drejer, to fingre zoomer og flytter, tryk viser bygningsdelens data, hold fingeren på en del for at vælge flere, **Fremhæv** gør resten gennemsigtigt, **Fortryd** tager sidste valg eller skjul tilbage, og **Mål** måler mellem to tryk (punktet hopper til nærmeste hjørne, ellers nærmeste kant). Mål fra modellen er kun så gode som elementets kilde.
 
 ## Efter en fletning
 

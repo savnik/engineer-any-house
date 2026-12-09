@@ -108,10 +108,15 @@ def test_phone_page_shows_the_model_and_a_tap_shows_the_element(phone):
     _tap_until(phone, "__bim.selected.size === 1")
     tag = phone.evaluate("[...__bim.selected][0]")
     assert tag in phone.inner_text("#panel h2")
-    phone.click("button[data-do=hide]")
+    phone.click("#hidesel")
     assert phone.evaluate("[...__bim.hidden]") == [tag] and phone.is_visible("#showall")
     box = phone.evaluate("(() => { const r = document.getElementById('app').getBoundingClientRect(); return [r.width, document.documentElement.scrollWidth]; })()")
     assert box[1] <= box[0]   # nothing sticks out sideways on a phone
+    # Every button is in the bar just below the model, and the details come below the bar.
+    tops = phone.evaluate("""(() => { const b = (id) => document.getElementById(id).getBoundingClientRect();
+        return { view: b('view').bottom, tools: [b('tools').top, b('tools').bottom], panel: b('panel').top,
+                 outside: [...document.querySelectorAll('button')].filter((x) => !x.closest('#tools')).length }; })()""")
+    assert tops["view"] <= tops["tools"][0] < tops["tools"][1] <= tops["panel"] and tops["outside"] == 0
     assert not phone.errors, phone.errors
 
 
@@ -148,7 +153,7 @@ def test_phone_page_has_a_finger_for_each_keyboard_shortcut(phone):
     phone.click("#ghost")
     assert phone.get_attribute("#ghost", "aria-pressed") == "true"
     assert phone.evaluate("__bim.meshes.filter((m) => m.material.opacity < 0.2).length") > 100   # the rest is see-through
-    phone.click("button[data-do=hide]")
+    phone.click("#hidesel")
     assert phone.evaluate("[...__bim.hidden]") == tag and not phone.evaluate("__bim.selected.size")
     phone.click("#undo")                                         # the hide
     assert phone.evaluate("[...__bim.selected]") == tag and not phone.evaluate("__bim.hidden.size")
@@ -158,4 +163,31 @@ def test_phone_page_has_a_finger_for_each_keyboard_shortcut(phone):
     assert not phone.evaluate("__bim.selected.size")
     phone.keyboard.press("Control+z")
     assert phone.evaluate("[...__bim.selected]") == tag
+    assert not phone.errors, phone.errors
+
+
+def test_measuring_snaps_to_corners_and_edges_also_from_just_outside(phone):
+    box = phone.locator("#view canvas").bounding_box()
+    found = phone.evaluate("""([x0, y0, w, h]) => { const out = {};
+        for (let fy = 0.2; fy < 0.8; fy += 0.02) for (let fx = 0.15; fx < 0.85; fx += 0.02) {
+          const x = x0 + w * fx, y = y0 + h * fy, s = __bim.snap(x, y, true);
+          if (!s || out[s.kind]) continue;
+          const p = s.point.clone().project(__bim.camera);
+          out[s.kind] = { x, y, sx: x0 + (p.x + 1) / 2 * w, sy: y0 + (1 - p.y) / 2 * h, point: s.point.toArray() };
+        }
+        return out; }""", [box["x"], box["y"], box["width"], box["height"]])
+    assert {"hjørne", "kant", "flade"} <= set(found)
+    for kind in ("hjørne", "kant"):   # the snapped point is within a finger's reach of the tap
+        f = found[kind]
+        assert ((f["sx"] - f["x"]) ** 2 + (f["sy"] - f["y"]) ** 2) ** 0.5 <= 26.5
+    # A tap a few pixels beside a corner gives exactly that corner; the same beside an edge gives a point on the edge.
+    phone.click("#measure")
+    c = found["hjørne"]
+    phone.touchscreen.tap(c["sx"] + 5, c["sy"] + 4)
+    phone.wait_for_timeout(500)
+    got = phone.evaluate("({kind: __bim.points[0].kind, point: __bim.points[0].point.toArray()})")
+    assert got["kind"] == "hjørne" and got["point"] == pytest.approx(c["point"], abs=1e-6)
+    assert "(hjørne)" in phone.inner_text("#panel")
+    # Emptiness beside the model: nothing to snap to from far away.
+    assert phone.evaluate("__bim.snap(3, arguments[0], true)" .replace("arguments[0]", str(box["y"] + 3))) is None
     assert not phone.errors, phone.errors
