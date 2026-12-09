@@ -229,7 +229,25 @@ def normalize(d: dict) -> dict:
     std = d.setdefault("standard", {})
     std.setdefault("kilde", "A")
     std.setdefault("status", "eksisterende")
-    d.setdefault("materialer", {})
+    d["materialer"] = d.get("materialer") or {}
+    if not isinstance(d["materialer"], dict):
+        errors.append("materialer: skal være en mapping (navn → {kategori, farve, gennemsigtighed})")
+        d["materialer"] = {}
+    for name, info in d["materialer"].items():
+        if info is None:
+            continue
+        if not isinstance(info, dict):
+            errors.append(f"materialer.{name}: skal være en mapping")
+            continue
+        for k in set(info) - {"kategori", "farve", "gennemsigtighed"}:
+            errors.append(f"materialer.{name}: ukendt felt '{k}'")
+        c = info.get("farve")
+        if "farve" in info and not (isinstance(c, list) and len(c) == 3 and all(
+                isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 1 for v in c)):
+            errors.append(f"materialer.{name}.farve skal være [r, g, b] med værdier 0–1")
+        g = info.get("gennemsigtighed")
+        if "gennemsigtighed" in info and not (isinstance(g, (int, float)) and not isinstance(g, bool) and 0 <= g <= 1):
+            errors.append(f"materialer.{name}.gennemsigtighed skal være et tal 0–1")
     d["typer"] = {str(k): v for k, v in (d.get("typer") or {}).items()}
     for tid, t in d["typer"].items():
         if not isinstance(t, dict):

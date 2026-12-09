@@ -264,13 +264,9 @@ class Builder:
     def material(self, name):
         if name in self._mats:
             return self._mats[name]
-        info = (self.s.get("materialer") or {}).get(name) or {}
-        category, rgb, tr = _mat(name)
-        category = info.get("kategori", category)
-        if info.get("farve"):
-            rgb = tuple(info["farve"])
+        category, rgb, tr = self._look(name)
         mat = api.material.add_material(self.f, name=name, category=category)
-        style = self.style(f"mat:{name}", rgb, info.get("gennemsigtighed", tr))
+        style = self.style(f"mat:{name}", rgb, tr)
         api.style.assign_material_style(self.f, material=mat, style=style, context=self.body)
         self._mats[name] = mat
         return mat
@@ -285,9 +281,24 @@ class Builder:
         self._styles[key] = st
         return st
 
-    def _paint(self, rep, key, rgb=None, transp=0.0):
+    def _look(self, name):
+        """(category, rgb, transparency) of a material: what the spec declares in materialer.<name>, otherwise what the
+        keywords in the name give."""
+        info = (self.s.get("materialer") or {}).get(name) or {}
+        category, rgb, tr = _mat(name)
+        if "farve" in info:
+            rgb = tuple(info["farve"])
+        return info.get("kategori", category), rgb, info.get("gennemsigtighed", tr)
+
+    def _paint(self, rep, key, rgb=None, transp=0.0, material=None):
+        """Style on the geometry – the one viewers and the glTF export show (it wins over the material's style).
+        Colour precedence: 1) the colour the spec declares for the element's material (materialer.<name>.farve),
+        2) rgb – the class or system colour the caller passes, 3) the keyword colour of the material name `key`.
+        Callers that pass rgb also pass the element's material, so a declared colour can win."""
+        if material and "farve" in ((self.s.get("materialer") or {}).get(material) or {}):
+            key, rgb = material, None
         if rgb is None:
-            category, rgb, transp = _mat(key)
+            _, rgb, transp = self._look(key)
         api.style.assign_representation_styles(self.f, shape_representation=rep,
                                                styles=[self.style(f"farve:{key}", rgb, transp)])
 
@@ -1284,7 +1295,7 @@ class Builder:
                 prof = self.f.createIfcCircleProfileDef("AREA", None, None, dia / 2)
             solid = self.f.createIfcExtrudedAreaSolid(prof, None, self.f.createIfcDirection((0.0, 0.0, 1.0)), h)
             rep = self._rep(ent, solid)
-            self._paint(rep, "installation", *CLASS_COLOUR["installation"])
+            self._paint(rep, "installation", *CLASS_COLOUR["installation"], material=el.get("materiale"))
             self._assign_material(ent, el.get("materiale"))
             if el.get("producent") or el.get("model"):
                 self._pset(ent, "Pset_ManufacturerTypeInformation",
@@ -1333,7 +1344,8 @@ class Builder:
                         if r.get("godstykkelse") else self.f.createIfcCircleProfileDef("AREA", None, None, d / 2))
                 solid = self.f.createIfcExtrudedAreaSolid(prof, None, self.f.createIfcDirection((0.0, 0.0, 1.0)), L)
                 rep = self._rep(ent, solid)
-                self._paint(rep, f"system:{r.get('system', 'roer')}", *self._system_colour(r.get("system")))
+                self._paint(rep, f"system:{r.get('system', 'roer')}", *self._system_colour(r.get("system")),
+                            material=r.get("materiale"))
                 self._assign_material(ent, r.get("materiale"))
                 self._qto(ent, qto, {"Length": L})
                 p1 = api.system.add_port(self.f, element=ent)

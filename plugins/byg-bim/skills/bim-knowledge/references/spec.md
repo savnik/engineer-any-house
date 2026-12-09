@@ -25,6 +25,12 @@ model:
 standard: {kilde: A, status: eksisterende}
 materialer: {tegl: {kategori: brick, farve: [0.70, 0.36, 0.26]}}   # valgfrit – kendte ord får farve og kategori selv
 ```
+**Materialer og farver.** `materialer.<navn>` har felterne `kategori`, `farve` (`[r, g, b]` med værdier 0–1 – ikke 0–255 som på systemer) og `gennemsigtighed` (0–1). Et element med et materiale, der har `farve`, vises i den farve i IFC-filen, i glTF-eksporten (og dermed i begge 3D-visere) og i tegningerne – også installationer, rør og `generisk`. Rækkefølgen er:
+1. Materialets angivne farve (`materialer.<navn>.farve`) på elementets `materiale` – på vægge, dæk og tage typens første lag.
+2. Systemets farve på rør, kanaler og kabler (`systemer[].farve`, ellers artens farve) og klassens farve på installationer (lys grå).
+3. Farven fra kendte ord i materialenavnet (tegl, beton, træ, stål …), ellers grå.
+
+Vinduer, døre og rum har faste klassefarver. Et rør med et farvet materiale mister altså systemfarven: angiv kun `farve` på materialer, der skal ses i deres egen farve (fx et matsort røgrør eller et rødt kabinet). Der er ingen farve pr. element: skal to dele af samme apparat have hver sin farve, modelleres de som hver sit element med hver sit materiale. Status (ny, nedrives, midlertidig) vises ikke med farve i IFC og glTF; i planer, snit, facader og 3D-billeder fra `draw` dækker statusfarven stadig hele elementet uanset materiale.
 
 ## typer
 ```yaml
