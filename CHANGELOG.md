@@ -1,5 +1,12 @@
 # Ændringslog
 
+## 2.6.0 – 2026-12-09
+
+- `byg-bim` 1.3.0 → 1.4.0
+
+### bim-phone-view (byg-bim)
+BIM på telefonen: `/byg-bim:publish` lægger en kopi af hovedmodellen op som én privat claude.ai-Artifact og opdaterer den samme hver gang (`bim.py snapshot` laver filerne). Siden er til fingre – drej, zoom, tryk på en bygningsdel for mål, kilde og spec-linje, og mål den korteste afstand mellem hjørner, kanter og flader med fang (den valgte kant lyser op); med en bygningsdel valgt viser målebåndet dens mål og måler fra dens midte. Knapperne ligger i en bjælke under modellen (ikoner, engelsk tekst). Eksempelhuset i telefonvisningen ligger på demosiden under `phone/`. `merge` og `apply` minder om at opdatere kopien, når sagen har en offentliggjort visning.
+
 ## 2.5.0 – 2026-12-09
 
 - `byg-bim` 1.2.0 → 1.3.0
