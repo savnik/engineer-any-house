@@ -100,7 +100,7 @@ def _tap_until(pg, done):
 
 
 def test_phone_page_shows_the_model_and_a_tap_shows_the_element(phone):
-    assert phone.inner_text("#name") and "Kopi fra" in phone.inner_text("#built")
+    assert phone.inner_text("#name") and "Copy from" in phone.inner_text("#built")
     # glTF is in metres: the 10,000 mm cellar wall is 10 m long.
     assert phone.evaluate("""(() => { const THREE_box = __bim.meshes.filter((m) => m.userData.info?.tag === 'K-YV.1')
         .map((m) => { m.geometry.computeBoundingBox(); return m.geometry.boundingBox; })[0];
@@ -117,12 +117,15 @@ def test_phone_page_shows_the_model_and_a_tap_shows_the_element(phone):
         return { view: b('view').bottom, tools: [b('tools').top, b('tools').bottom], panel: b('panel').top,
                  outside: [...document.querySelectorAll('button')].filter((x) => !x.closest('#tools')).length }; })()""")
     assert tops["view"] <= tops["tools"][0] < tops["tools"][1] <= tops["panel"] and tops["outside"] == 0
+    # An icon button says what it does to a screen reader; no button is empty.
+    assert phone.evaluate("""[...document.querySelectorAll('#tools button')].every((b) =>
+        b.querySelector('svg') ? !!b.getAttribute('aria-label') : !!b.textContent.trim())""")
     assert not phone.errors, phone.errors
 
 
 def test_phone_page_measures_between_two_taps(phone):
     phone.click("#measure")
-    assert "første punkt" in phone.inner_text("#panel")
+    assert "first point" in phone.inner_text("#panel")
     _tap_until(phone, "__bim.points.length === 1")
     box = phone.locator("#view canvas").bounding_box()
     for fx, fy in [(0.35, 0.45), (0.62, 0.58), (0.42, 0.62), (0.58, 0.4)]:
@@ -134,12 +137,12 @@ def test_phone_page_measures_between_two_taps(phone):
     metres = phone.evaluate("__bim.points[0].point.distanceTo(__bim.points[1].point)")
     shown = int(re.sub(r"\D", "", phone.inner_text("#mlabel")))
     assert metres > 0 and shown == round(metres * 1000)
-    assert phone.inner_text("#panel .big") == phone.inner_text("#mlabel") and "Vandret" in phone.inner_text("#panel")
+    assert phone.inner_text("#panel .big") == phone.inner_text("#mlabel") and "Horizontal" in phone.inner_text("#panel")
     assert not phone.errors, phone.errors
 
 
 def test_phone_page_has_a_finger_for_each_keyboard_shortcut(phone):
-    """Ctrl-click → hold; G → Fremhæv; H → Skjul; Ctrl+Z → Fortryd."""
+    """Ctrl-click → hold; G → Highlight; H → hide; Ctrl+Z → undo."""
     box = phone.locator("#view canvas").bounding_box()
     for fx, fy in [(0.5, 0.5), (0.45, 0.55), (0.55, 0.45), (0.4, 0.4), (0.6, 0.6)]:
         phone.mouse.move(box["x"] + box["width"] * fx, box["y"] + box["height"] * fy)
@@ -176,18 +179,18 @@ def test_measuring_snaps_to_corners_and_edges_also_from_just_outside(phone):
           out[s.kind] = { x, y, sx: x0 + (p.x + 1) / 2 * w, sy: y0 + (1 - p.y) / 2 * h, point: s.point.toArray() };
         }
         return out; }""", [box["x"], box["y"], box["width"], box["height"]])
-    assert {"hjørne", "kant", "flade"} <= set(found)
-    for kind in ("hjørne", "kant"):   # the snapped point is within a finger's reach of the tap
+    assert {"corner", "edge", "face"} <= set(found)
+    for kind in ("corner", "edge"):   # the snapped point is within a finger's reach of the tap
         f = found[kind]
         assert ((f["sx"] - f["x"]) ** 2 + (f["sy"] - f["y"]) ** 2) ** 0.5 <= 26.5
     # A tap a few pixels beside a corner gives exactly that corner; the same beside an edge gives a point on the edge.
     phone.click("#measure")
-    c = found["hjørne"]
+    c = found["corner"]
     phone.touchscreen.tap(c["sx"] + 5, c["sy"] + 4)
     phone.wait_for_timeout(500)
     got = phone.evaluate("({kind: __bim.points[0].kind, point: __bim.points[0].point.toArray()})")
-    assert got["kind"] == "hjørne" and got["point"] == pytest.approx(c["point"], abs=1e-6)
-    assert "(hjørne)" in phone.inner_text("#panel")
+    assert got["kind"] == "corner" and got["point"] == pytest.approx(c["point"], abs=1e-6)
+    assert "(corner)" in phone.inner_text("#panel")
     # Emptiness beside the model: nothing to snap to from far away.
     assert phone.evaluate("__bim.snap(3, arguments[0], true)" .replace("arguments[0]", str(box["y"] + 3))) is None
     assert not phone.errors, phone.errors

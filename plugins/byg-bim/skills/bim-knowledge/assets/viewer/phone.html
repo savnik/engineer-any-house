@@ -1,15 +1,17 @@
 <!DOCTYPE html>
-<html lang="da">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <link rel="icon" href="data:,">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>BIM-model</title>
-<meta name="claude:search" content="3D-visning af en bygningsmodel (BIM) til telefonen. Drej, zoom og flyt modellen med fingrene, tryk på en bygningsdel for at se dens mål og data, og mål afstanden mellem to punkter. Etager kan slås til og fra. Også kaldet telefonvisning, modelviewer eller IFC-viewer.">
+<title>BIM model</title>
+<meta name="claude:search" content="3D view of a building model (BIM) for the phone. Rotate, zoom and move the model with your fingers, tap a building part to see its dimensions and data, and measure the distance between two points with snapping to corners and edges. Storeys can be switched on and off. Also called a phone view, model viewer or IFC viewer.">
 <style>
   /* Layout on a phone: top bar, the model at a fixed share of the screen height, every button in a bar just below it,
      and the details below that – the page scrolls down to them. The model's box never changes size, so a tap can
-     not move a button under the finger. On a wide screen the buttons and details sit beside the model. */
+     not move a button under the finger. On a wide screen the buttons and details sit beside the model.
+     The page's text is English by the owner's choice (the plugin's other user-facing text is Danish); values from the
+     model (storey names, status, the spec line) are shown as they are. */
   :root {
     --bg:#eef0ee; --panel:#ffffff; --line:#d3d8d4; --ink:#161a18; --muted:#5d6661; --accent:#0b6bcb; --accent-ink:#ffffff;
     --measure:#c2410c; --warn:#9a3412; --chip:#e6eae7;
@@ -40,7 +42,8 @@
   #tools { display:flex; flex-direction:column; gap:8px; background:var(--panel); border-top:1px solid var(--line); border-bottom:1px solid var(--line);
            padding: 10px calc(16px + env(safe-area-inset-right)) 10px calc(16px + env(safe-area-inset-left)); }
   .bar { display:flex; gap:8px; flex-wrap:wrap; }
-  .bar button { flex:1 1 auto; }
+  .bar button { flex:1 1 auto; display:inline-flex; align-items:center; justify-content:center; gap:6px; }
+  .bar svg { width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; flex:none; }
   button { font:inherit; color:var(--ink); background:var(--panel); border:1px solid var(--line); border-radius:10px;
            min-height:44px; padding:8px 14px; cursor:pointer; }
   button:focus-visible, input:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
@@ -84,24 +87,24 @@
 </head>
 <body>
 <div id="app">
-  <header><h1 id="name">BIM-model</h1><span id="built">Henter modellen …</span></header>
+  <header><h1 id="name">BIM model</h1><span id="built">Loading the model …</span></header>
   <div id="view">
     <div class="dot" id="dotA" hidden></div><div class="dot" id="dotB" hidden></div><div id="mlabel" hidden></div>
   </div>
   <div id="side">
     <div id="tools">
       <div class="bar">
-        <button id="fit" type="button">Vis hele</button>
-        <button id="measure" type="button" aria-pressed="false">Mål</button>
-        <button id="storeybtn" type="button" aria-pressed="false">Etager</button>
-        <button id="ghost" type="button" aria-pressed="false">Fremhæv</button>
+        <button id="fit" type="button" data-icon="fit" aria-label="Show the whole model" title="Show the whole model"></button>
+        <button id="measure" type="button" data-icon="ruler" aria-pressed="false" aria-label="Measure a distance" title="Measure a distance"></button>
+        <button id="storeybtn" type="button" data-icon="layers" aria-pressed="false" aria-label="Storeys" title="Storeys"></button>
+        <button id="ghost" type="button" aria-pressed="false" title="Make everything but the selection see-through">Highlight</button>
       </div>
       <div class="bar" id="actions" hidden>
-        <button id="copy" type="button" class="primary" hidden>Kopiér til chatten</button>
-        <button id="hidesel" type="button" hidden>Skjul</button>
-        <button id="again" type="button" hidden>Nyt mål</button>
-        <button id="undo" type="button" hidden>Fortryd</button>
-        <button id="showall" type="button" hidden>Vis skjulte</button>
+        <button id="copy" type="button" class="primary" data-icon="copy" aria-label="Copy to the chat" title="Copy to the chat" hidden></button>
+        <button id="hidesel" type="button" data-icon="eyeoff" aria-label="Hide the selection" title="Hide the selection" hidden></button>
+        <button id="again" type="button" hidden>New measurement</button>
+        <button id="undo" type="button" data-icon="undo" aria-label="Undo" title="Undo" hidden></button>
+        <button id="showall" type="button" hidden>Show hidden</button>
       </div>
     </div>
     <div id="panel" aria-live="polite"></div>
@@ -117,6 +120,18 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 // file beside the page (model.json) or, in a single-file snapshot, from the script element above. The model itself is
 // in the data as base64 glTF.
 const $ = (id) => document.getElementById(id);
+// Icons stand alone where the picture says it (fit, measure, storeys, copy, hide, undo); the rest keep their words.
+const ICON = {
+  fit: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
+  ruler: '<path d="M21.3 15.3a2.4 2.4 0 0 1 0 3.4l-2.6 2.6a2.4 2.4 0 0 1-3.4 0L2.7 8.7a2.4 2.4 0 0 1 0-3.4l2.6-2.6a2.4 2.4 0 0 1 3.4 0Z"/><path d="m14.5 12.5 2-2M11.5 9.5l2-2M8.5 6.5l2-2M17.5 15.5l2-2"/>',
+  layers: '<path d="m12 3 9 4.5-9 4.5-9-4.5L12 3Z"/><path d="m3 12 9 4.5 9-4.5M3 16.5 12 21l9-4.5"/>',
+  copy: '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>',
+  eyeoff: '<path d="M3 3l18 18M10.6 5.1A10 10 0 0 1 12 5c6 0 10 7 10 7a17 17 0 0 1-3.2 4M6.6 6.6C3.8 8.4 2 12 2 12s4 7 10 7a9.7 9.7 0 0 0 4.3-1M9.9 9.9a3 3 0 0 0 4.2 4.2"/>',
+  undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
+};
+const icon = (name) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[name]}</svg>`;
+for (const b of document.querySelectorAll("button[data-icon]")) b.innerHTML = icon(b.dataset.icon);
 const view = $("view"), panel = $("panel");
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -147,12 +162,12 @@ new ResizeObserver(resize).observe(view);
 // ------------------------------------------------------------ text
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const cls = (k) => String(k || "").replace(/^Ifc/, "");
-const num = (v, digits) => Number(v).toLocaleString("da-DK", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+const num = (v, digits) => Number(v).toLocaleString("en-GB", { minimumFractionDigits: digits, maximumFractionDigits: digits });
 const mm = (metres) => `${num(Math.round(metres * 1000), 0)} mm`;
 // Quantities from the model (the sidecar's qto): lengths in mm, areas in m², volumes in m³.
-const QTO = [["Length", "Længde", "mm"], ["Width", "Tykkelse", "mm"], ["Height", "Højde", "mm"], ["Depth", "Dybde", "mm"],
-             ["NetSideArea", "Sideareal (netto)", "m²"], ["NetFloorArea", "Gulvareal (netto)", "m²"], ["NetArea", "Areal (netto)", "m²"],
-             ["Area", "Areal", "m²"], ["NetVolume", "Volumen (netto)", "m³"]];
+const QTO = [["Length", "Length", "mm"], ["Width", "Thickness", "mm"], ["Height", "Height", "mm"], ["Depth", "Depth", "mm"],
+             ["NetSideArea", "Side area (net)", "m²"], ["NetFloorArea", "Floor area (net)", "m²"], ["NetArea", "Area (net)", "m²"],
+             ["Area", "Area", "m²"], ["NetVolume", "Volume (net)", "m³"]];
 function quantities(q) {
   const rows = QTO.filter(([k]) => typeof q[k] === "number")
     .map(([k, label, unit]) => `<dt>${label}</dt><dd>${unit === "mm" ? num(q[k], 0) : num(q[k], 2)} ${unit}</dd>`);
@@ -188,12 +203,13 @@ async function start() {
   scene.add(S.root);
   $("name").textContent = data.navn || "BIM-model";
   const built = new Date(data.bygget);
-  $("built").textContent = `Kopi fra ${built.toLocaleString("da-DK", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })}`
-    + (data.byggefejl ? ` · ${data.byggefejl} byggefejl` : "");
+  $("built").textContent = `Copy from ${built.toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })}`
+    + (data.byggefejl ? ` · ${data.byggefejl} build errors` : "");
   resize();
   if (!restoreView()) fit();
   S.size = new THREE.Box3().setFromObject(S.root).getSize(new THREE.Vector3()).length();
   camera.near = S.size / 500; camera.far = S.size * 20; camera.updateProjectionMatrix();
+  controls.update();            // point the camera at the model now, not at the next frame
   applyStyles(); render();
   S.ready = true;
 }
@@ -211,7 +227,7 @@ function fit() {
 
 // ------------------------------------------------------------ styles
 // What the keyboard does in the desktop viewer (bim.py serve) has a finger's way here: Ctrl-click → hold a finger on
-// the element, Ctrl+Z → Fortryd, G → Fremhæv, H / Shift+H → Skjul / Vis skjulte, F → Vis hele, Esc → tap empty space.
+// the element, Ctrl+Z → undo, G → Highlight, H / Shift+H → hide / Show hidden, F → fit, Esc → tap empty space.
 const selMat = (m) => { const c = m.clone(); c.emissive = new THREE.Color(0x1f6feb); c.emissiveIntensity = 0.6; return c; };
 const ghostMat = (m) => { const c = m.clone(); c.transparent = true; c.opacity = 0.06; c.depthWrite = false; return c; };
 const ghostOn = () => S.ghost && S.selected.size > 0;
@@ -230,7 +246,8 @@ function applyStyles() {
 // The second bar holds what can be done right now: with the selection, with a finished measurement, and undo.
 function syncActions() {
   const measured = S.mode === "measure" && S.points.length === 2, picked = S.mode !== "measure" && S.selected.size > 0;
-  if (!$("copy").dataset.flash) $("copy").textContent = measured ? "Kopiér målet" : "Kopiér til chatten";
+  const what = measured ? "Copy the measurement" : "Copy to the chat";
+  $("copy").setAttribute("aria-label", what); $("copy").title = what;
   $("copy").hidden = !(measured || picked);
   $("hidesel").hidden = !picked;
   $("again").hidden = !measured;
@@ -260,6 +277,7 @@ const ray = new THREE.Raycaster(), ptr = new THREE.Vector2();
 function aim(x, y) {
   const r = renderer.domElement.getBoundingClientRect();
   ptr.set(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1);
+  camera.updateMatrixWorld();   // also its inverse, which projecting to the screen uses: a tap can come before the next frame
   ray.setFromCamera(ptr, camera);
   return r;
 }
@@ -272,7 +290,7 @@ function pick(x, y) {
   aim(x, y);
   const list = visible();
   const hit = ray.intersectObjects(solid(list), false)[0] || ray.intersectObjects(list, false)[0];
-  return hit ? { point: hit.point.clone(), kind: "flade", info: hit.object.userData.info } : null;
+  return hit ? { point: hit.point.clone(), kind: "face", info: hit.object.userData.info } : null;
 }
 
 // Measuring: the point snaps to the nearest corner within a finger's (or cursor's) reach on the screen, otherwise to
@@ -305,9 +323,9 @@ function snapIn(list, x, y, r, reach) {
       const d = off(onSeg);
       if (d === null || d > reach) continue;
       const da = off(a), db = off(b);
-      if (da !== null && da <= reach) corners.push({ d: da, kind: "hjørne", point: a.clone(), mesh: m });
-      if (db !== null && db <= reach) corners.push({ d: db, kind: "hjørne", point: b.clone(), mesh: m });
-      edges.push({ d, kind: "kant", point: onSeg.clone(), mesh: m });
+      if (da !== null && da <= reach) corners.push({ d: da, kind: "corner", point: a.clone(), mesh: m });
+      if (db !== null && db <= reach) corners.push({ d: db, kind: "corner", point: b.clone(), mesh: m });
+      edges.push({ d, kind: "edge", point: onSeg.clone(), mesh: m });
     }
   }
   const inSight = (c) => {
@@ -328,7 +346,7 @@ function snapIn(list, x, y, r, reach) {
   const best = [...nearest(corners), ...nearest(edges)].find(inSight);
   if (best) return { point: best.point, kind: best.kind, info: best.mesh.userData.info };
   const hit = ray.intersectObjects(list, false)[0];
-  return hit ? { point: hit.point.clone(), kind: "flade", info: hit.object.userData.info } : null;
+  return hit ? { point: hit.point.clone(), kind: "face", info: hit.object.userData.info } : null;
 }
 S.snap = snap;
 
@@ -367,7 +385,7 @@ renderer.domElement.addEventListener("pointerup", (e) => {
 });
 renderer.domElement.addEventListener("pointercancel", (e) => { down.delete(e.pointerId); clearTimeout(holdTimer); });
 renderer.domElement.addEventListener("contextmenu", (e) => e.preventDefault());
-// No click after a touch: a button that appears under the finger (Fortryd) must not take the tap that made it appear.
+// No click after a touch: a button that appears under the finger (undo) must not take the tap that made it appear.
 renderer.domElement.addEventListener("touchend", (e) => e.preventDefault(), { passive: false });
 
 function tap(x, y, touch) {
@@ -426,68 +444,67 @@ function setMode(mode) {
   drawMeasure(); render(); syncActions();
 }
 
-const where = (p) => (p.info ? p.info.tag : "modellen") + ` (${p.kind})`;
+const where = (p) => (p.info ? p.info.tag : "the model") + ` (${p.kind})`;
 function measureText() {
   const d = distance();
-  return `Målt i BIM-modellen (${S.data.navn}, kopi fra ${S.data.bygget}): ${mm(d.total)} fra ${where(S.points[0])} til ${where(S.points[1])}`
-    + ` – vandret ${mm(d.level)}, lodret ${mm(d.vertical)}.`;
+  return `Measured in the BIM model (${S.data.navn}, copy from ${S.data.bygget}): ${mm(d.total)} from ${where(S.points[0])} to ${where(S.points[1])}`
+    + ` – horizontal ${mm(d.level)}, vertical ${mm(d.vertical)}.`;
 }
 const chosen = () => Object.values(S.data.elementer).filter((e) => S.selected.has(e.tag));
 function elementText(items) {
-  return `Valgt i BIM-modellen (${S.data.navn}): ` + items.map((d) => `${d.tag} (${cls(d.klasse)}, etage ${d.etage}`
-    + `${d.id && d.id !== d.tag ? `, spec-element ${d.id}` : ""})`).join("; ");
+  return `Selected in the BIM model (${S.data.navn}): ` + items.map((d) => `${d.tag} (${cls(d.klasse)}, storey ${d.etage}`
+    + `${d.id && d.id !== d.tag ? `, spec element ${d.id}` : ""})`).join("; ");
 }
 
-const LOOSE = { flade: "Et punkt på en flade ligger, hvor fingeren ramte.",
-                kant: "Et punkt på en kant ligger præcist på kanten, men langs den, hvor fingeren ramte." };
+const LOOSE = { face: "A point on a face is where your finger landed.",
+                edge: "A point on an edge is exactly on the edge, but along it where your finger landed." };
 function render() {
   if (S.mode === "measure") {
     const d = distance();
-    const loose = ["flade", "kant"].filter((k) => S.points.some((p) => p.kind === k)).map((k) => LOOSE[k]);
+    const loose = ["face", "edge"].filter((k) => S.points.some((p) => p.kind === k)).map((k) => LOOSE[k]);
     panel.innerHTML = d ? `
       <div class="big">${mm(d.total)}</div>
-      <dl><dt>Vandret</dt><dd>${mm(d.level)}</dd><dt>Lodret</dt><dd>${mm(d.vertical)}</dd>
-          <dt>Fra</dt><dd>${esc(where(S.points[0]))}</dd><dt>Til</dt><dd>${esc(where(S.points[1]))}</dd></dl>
-      ${loose.length ? `<p class="warn">${loose.join(" ")} Tryk tæt på et hjørne for et helt præcist mål.</p>` : ""}
-      <p class="muted">Målet er modellens. Tjek elementets kilde, før du skærer efter det.</p>`
-      : `<h2>Mål en afstand</h2><p>${S.points.length ? `Første punkt: ${esc(where(S.points[0]))}. Tryk på det andet punkt.` : "Tryk på det første punkt."}</p>
-         <p class="muted">Punktet hopper til det nærmeste hjørne, ellers til den nærmeste kant. Zoom ind for at ramme præcist.</p>`;
+      <dl><dt>Horizontal</dt><dd>${mm(d.level)}</dd><dt>Vertical</dt><dd>${mm(d.vertical)}</dd>
+          <dt>From</dt><dd>${esc(where(S.points[0]))}</dd><dt>To</dt><dd>${esc(where(S.points[1]))}</dd></dl>
+      ${loose.length ? `<p class="warn">${loose.join(" ")} Tap close to a corner for an exact measurement.</p>` : ""}
+      <p class="muted">The measurement is the model's. Check the element's source before you cut to it.</p>`
+      : `<h2>Measure a distance</h2><p>${S.points.length ? `First point: ${esc(where(S.points[0]))}. Tap the second point.` : "Tap the first point."}</p>
+         <p class="muted">The point snaps to the nearest corner, otherwise to the nearest edge. Zoom in to hit precisely.</p>`;
     return;
   }
   if (S.mode === "storeys") {
     const rows = Object.entries(S.data.etager).sort((a, b) => b[1].kote - a[1].kote).map(([id, e]) =>
-      `<label><input type="checkbox" id="storey-${esc(id)}" data-storey="${esc(id)}" ${S.hiddenStoreys.has(id) ? "" : "checked"}> ${esc(e.navn)} <span class="muted">(${esc(id)}, kote ${esc(e.kote)})</span></label>`);
-    panel.innerHTML = `<h2>Etager</h2><div id="storeys">${rows.join("") || '<p class="muted">Modellen har ingen etager.</p>'}</div>`;
+      `<label><input type="checkbox" id="storey-${esc(id)}" data-storey="${esc(id)}" ${S.hiddenStoreys.has(id) ? "" : "checked"}> ${esc(e.navn)} <span class="muted">(${esc(id)}, level ${esc(e.kote)})</span></label>`);
+    panel.innerHTML = `<h2>Storeys</h2><div id="storeys">${rows.join("") || '<p class="muted">The model has no storeys.</p>'}</div>`;
     return;
   }
   const items = chosen(), d = items[0];
-  const see = S.ghost ? '<p class="muted">Fremhæv er slået til: resten af modellen er gennemsigtig.</p>' : "";
+  const see = S.ghost ? '<p class="muted">Highlight is on: the rest of the model is see-through.</p>' : "";
   if (!d) {
-    panel.innerHTML = `<p>Tryk på en bygningsdel for at se dens mål og data.</p>
-      <p class="muted">Én finger drejer, to fingre zoomer og flytter. Dobbelttryk drejer om punktet. Hold fingeren på en del for at vælge flere.</p>
-      ${S.ghost ? '<p class="muted">Fremhæv er slået til: vælg en del, så bliver resten gennemsigtigt.</p>' : ""}`;
+    panel.innerHTML = `<p>Tap a building part to see its dimensions and data.</p>
+      <p class="muted">One finger rotates, two fingers zoom and move. Double-tap turns around that point. Hold a finger on a part to select several.</p>
+      ${S.ghost ? '<p class="muted">Highlight is on: select a part and the rest turns see-through.</p>' : ""}`;
     return;
   }
   if (items.length > 1) {
     panel.innerHTML = `
-      <h2>${items.length} dele valgt</h2>
+      <h2>${items.length} parts selected</h2>
       <div class="chips">${items.map((x) => `<span class="chip">${esc(x.tag)}</span>`).join("")}</div>
-      <p class="muted">Hold fingeren på en del for at tilføje eller fjerne den. Et almindeligt tryk vælger kun den ene.</p>${see}`;
+      <p class="muted">Hold a finger on a part to add or remove it. A plain tap selects only that one.</p>${see}`;
     return;
   }
   panel.innerHTML = `
     <h2>${esc(d.tag)}</h2>
-    <div class="chips"><span class="chip">${esc(cls(d.klasse))}</span><span class="chip">etage ${esc(d.etage)}</span>
+    <div class="chips"><span class="chip">${esc(cls(d.klasse))}</span><span class="chip">storey ${esc(d.etage)}</span>
       ${d.status ? `<span class="chip">${esc(d.status)}</span>` : ""}</div>
     ${quantities(d.maengder || {})}
-    ${d.spec ? `<pre>${esc(d.spec)}</pre>` : '<p class="muted">Genereret element uden egen linje i modellen.</p>'}${see}`;
+    ${d.spec ? `<pre>${esc(d.spec)}</pre>` : '<p class="muted">Generated element without a line of its own in the model.</p>'}${see}`;
 }
 
 async function copy(text, btn) {
-  try { await navigator.clipboard.writeText(text); btn.textContent = "Kopieret"; }
-  catch { btn.textContent = "Kunne ikke kopiere"; }
-  btn.dataset.flash = "1";
-  setTimeout(() => { delete btn.dataset.flash; syncActions(); }, 1400);
+  try { await navigator.clipboard.writeText(text); btn.innerHTML = icon("check"); }
+  catch { btn.textContent = "Could not copy"; }
+  setTimeout(() => { btn.innerHTML = icon("copy"); }, 1400);
 }
 $("copy").onclick = () => copy(S.mode === "measure" ? measureText() : elementText(chosen()), $("copy"));
 $("again").onclick = () => { S.points = []; drawMeasure(); render(); syncActions(); };
@@ -551,8 +568,8 @@ controls.addEventListener("change", scheduleSave);
 
 renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); overlay(); });
 start().catch((err) => {
-  $("built").textContent = "Modellen kunne ikke hentes";
-  panel.innerHTML = `<p class="warn">Modellen kunne ikke hentes (${esc(err.message)}). Genindlæs siden. Hjælper det ikke, så opdatér visningen fra en chat.</p>`;
+  $("built").textContent = "The model could not be loaded";
+  panel.innerHTML = `<p class="warn">The model could not be loaded (${esc(err.message)}). Reload the page. If that does not help, publish the view again from a chat.</p>`;
 });
 </script>
 </body>
