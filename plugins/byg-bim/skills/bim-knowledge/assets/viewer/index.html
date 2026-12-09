@@ -557,7 +557,7 @@ function snapAt(clientX, clientY) {
     if (!first || first.distance > dist - (0.002 + dist * 0.002)) return { point: cand.point, kind: cand.kind, tag, mesh: hit.object, seg: cand.seg };
   }
   const normal = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
-  return { point: hit.point.clone(), kind: "flade", tag, normal, mesh: hit.object };
+  return { point: hit.point.clone(), kind: "flade", tag, normal, mesh: hit.object, tri: hit.faceIndex };
 }
 M.snapAt = snapAt;
 
@@ -573,59 +573,92 @@ function tape(a, b) {
 }
 M.tape = tape;
 
-// Green glow on what the tape has hold of: the whole flat face (every triangle of the element in the same plane) or
-// the edge, for the point under the cursor and for the two ends. A corner glows through its mark alone.
+// Green glow on what the tape has hold of, as a solid modeller shows it: an edge glows along its whole straight run,
+// and a face glows along its boundary only (outer rim and the rims of its holes) – no fill. A face is the connected flat
+// region around the triangle under the cursor, not everything in the same plane. A corner glows through its mark alone.
 const GLOW = 0x22c55e;
-const glowFill = new THREE.MeshBasicMaterial({ color: GLOW, transparent: true, opacity: 0.4, side: THREE.DoubleSide, depthWrite: false,
-                                               polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
 const glowLine = (width, opacity) => new LineMaterial({ color: GLOW, linewidth: width, transparent: true, opacity, depthTest: false });
 const glowCore = glowLine(3, 1), glowHalo = glowLine(11, 0.3);
 const mGlow = new THREE.Group(); mGlow.renderOrder = 9; scene.add(mGlow);
 let glowKey = "";
+const vkey = (x, y, z) => `${Math.round(x * 1e4)},${Math.round(y * 1e4)},${Math.round(z * 1e4)}`;
 
-function glowId(s) {
-  if (s.kind === "kant") return `${s.mesh.uuid}:k${s.seg}`;
-  if (s.kind !== "flade") return "";
-  const n = s.normal, d = s.point.dot(n), r = (x) => Math.round(x * 1e3);
-  return `${s.mesh.uuid}:f${r(n.x)},${r(n.y)},${r(n.z)},${r(d)}`;
-}
-
-function faceGeometry(s) {
-  const g = s.mesh.geometry, pos = g.getAttribute("position"), idx = g.index, out = [];
-  const count = idx ? idx.count : pos.count, v = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
-  const tri = new THREE.Triangle(), n = new THREE.Vector3();
-  for (let i = 0; i < count; i += 3) {
-    for (let k = 0; k < 3; k++) v[k].fromBufferAttribute(pos, idx ? idx.getX(i + k) : i + k).applyMatrix4(s.mesh.matrixWorld);
-    tri.set(v[0], v[1], v[2]).getNormal(n);
-    if (Math.abs(n.dot(s.normal)) < 0.9999 || Math.abs(v[0].clone().sub(s.point).dot(s.normal)) > 5e-4) continue;
-    for (const x of v) out.push(x.x, x.y, x.z);
+// The face around triangle `tri` of the mesh: flood fill over triangles in the same plane that share an edge. The rim
+// is every edge only one of them uses. Worked out once per face and remembered for all its triangles.
+function faceOf(mesh, tri) {
+  const faces = (mesh.userData.faces ??= new Map());
+  if (faces.has(tri)) return faces.get(tri);
+  const g = mesh.geometry, pos = g.getAttribute("position"), idx = g.index, count = (idx ? idx.count : pos.count) / 3;
+  const corner = (t, k) => new THREE.Vector3().fromBufferAttribute(pos, idx ? idx.getX(t * 3 + k) : t * 3 + k).applyMatrix4(mesh.matrixWorld);
+  const T = new THREE.Triangle(), n = new THREE.Vector3(), seedN = new THREE.Vector3();
+  const seed = [corner(tri, 0), corner(tri, 1), corner(tri, 2)];
+  T.set(...seed).getNormal(seedN);
+  const tris = new Map(), byEdge = new Map();                       // coplanar triangles and who uses which edge
+  for (let t = 0; t < count; t++) {
+    const v = [corner(t, 0), corner(t, 1), corner(t, 2)];
+    T.set(...v).getNormal(n);
+    if (Math.abs(n.dot(seedN)) < 0.9999 || Math.abs(v[0].clone().sub(seed[0]).dot(seedN)) > 5e-4) continue;
+    const keys = v.map((p) => vkey(p.x, p.y, p.z)), edges = [];
+    for (let k = 0; k < 3; k++) {
+      const [p, q] = [keys[k], keys[(k + 1) % 3]], e = p < q ? `${p}|${q}` : `${q}|${p}`;
+      edges.push(e);
+      if (!byEdge.has(e)) byEdge.set(e, { users: [], a: v[k], b: v[(k + 1) % 3] });
+      byEdge.get(e).users.push(t);
+    }
+    tris.set(t, edges);
   }
-  return new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(out, 3));
+  const region = new Set([tri]), todo = [tri];
+  while (todo.length) for (const e of tris.get(todo.pop())) for (const u of byEdge.get(e).users) if (!region.has(u)) { region.add(u); todo.push(u); }
+  const rim = [];
+  for (const { users, a, b } of byEdge.values()) {
+    if (users.filter((u) => region.has(u)).length === 1) rim.push(a.x, a.y, a.z, b.x, b.y, b.z);
+  }
+  const face = { id: `${mesh.uuid}:f${tri}`, rim };
+  for (const t of region) faces.set(t, face);
+  return face;
 }
 
-function fatLines(array) {
-  const g = new LineSegmentsGeometry().setPositions(array);
-  for (const m of [glowHalo, glowCore]) { const l = new LineSegments2(g, m); l.renderOrder = 9; l.frustumCulled = false; mGlow.add(l); }
+// The whole straight edge that segment `seg` of the mesh's hard edges is part of: the segments that continue it in
+// the same direction, end to end.
+function edgeOf(mesh, seg) {
+  const chains = (mesh.userData.chains ??= new Map());
+  if (chains.has(seg)) return chains.get(seg);
+  const arr = hardEdges(mesh);
+  if (!mesh.userData.edgeEnds) {
+    const ends = mesh.userData.edgeEnds = new Map();
+    for (let i = 0; i < arr.length; i += 6) for (const o of [0, 3]) {
+      const k = vkey(arr[i + o], arr[i + o + 1], arr[i + o + 2]);
+      if (!ends.has(k)) ends.set(k, []);
+      ends.get(k).push(i);
+    }
+  }
+  const dir = (i) => new THREE.Vector3(arr[i + 3] - arr[i], arr[i + 4] - arr[i + 1], arr[i + 5] - arr[i + 2]).normalize();
+  const d = dir(seg), run = new Set([seg]), todo = [seg];
+  while (todo.length) {
+    const i = todo.pop();
+    for (const o of [0, 3]) for (const j of mesh.userData.edgeEnds.get(vkey(arr[i + o], arr[i + o + 1], arr[i + o + 2]))) {
+      if (!run.has(j) && Math.abs(dir(j).dot(d)) > 0.9999) { run.add(j); todo.push(j); }
+    }
+  }
+  const chain = { id: `${mesh.uuid}:k${seg}`, lines: [...run].flatMap((i) => Array.from(arr.subarray(i, i + 6))) };
+  for (const i of run) chains.set(i, chain);
+  return chain;
 }
+
+const glowOf = (s) => (s.kind === "kant" ? edgeOf(s.mesh, s.seg) : s.kind === "flade" ? faceOf(s.mesh, s.tri) : null);
 
 function syncGlow() {
-  const snaps = [M.a, M.b, M.on && !M.b ? M.hover : null].filter((s) => s && glowId(s));
-  const key = [...new Set(snaps.map(glowId))].join("|");
+  const glows = [M.a, M.b, M.on && !M.b ? M.hover : null].map((s) => s && glowOf(s)).filter(Boolean);
+  const unique = [...new Map(glows.map((x) => [x.id, x])).values()];
+  const key = unique.map((x) => x.id).join("|");
   if (key === glowKey) return;
   glowKey = key;
   for (const o of [...mGlow.children]) { mGlow.remove(o); o.geometry.dispose(); }
-  const seen = new Set();
-  for (const s of snaps) {
-    if (seen.has(glowId(s))) continue;
-    seen.add(glowId(s));
-    if (s.kind === "kant") fatLines(Array.from(hardEdges(s.mesh).subarray(s.seg, s.seg + 6)));
-    else {
-      const face = faceGeometry(s), fill = new THREE.Mesh(face, glowFill);
-      fill.renderOrder = 8; mGlow.add(fill);
-      const rim = new THREE.EdgesGeometry(face, 1);
-      fatLines(Array.from(rim.getAttribute("position").array));
-      rim.dispose();
-    }
+  for (const x of unique) {
+    const lines = x.lines || x.rim;
+    if (!lines.length) continue;
+    const g = new LineSegmentsGeometry().setPositions(lines);
+    for (const m of [glowHalo, glowCore]) { const l = new LineSegments2(g, m); l.renderOrder = 9; l.frustumCulled = false; mGlow.add(l); }
   }
 }
 M.glow = mGlow;

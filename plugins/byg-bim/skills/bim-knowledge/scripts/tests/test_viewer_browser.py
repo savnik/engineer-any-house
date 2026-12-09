@@ -144,18 +144,19 @@ def test_measuring_tape_snaps_to_corners_and_shows_mm(site, page):
     page.keyboard.press("p")
     assert page.evaluate("(() => { const M = __bim.measure, f = { kind: 'flade', point: M.b.point, normal: M.b.point.clone().normalize() };"
                          " const [p, q] = M.tape(M.a, f); return p === M.a.point && q === f.point; })()")
-    # What the cursor has hold of glows green: a face (fill and rim) or an edge (lines only).
+    # What the cursor has hold of glows green, in lines only: a face along its rim, an edge along its whole run.
     page.keyboard.press("Escape")       # start over, so the cursor's own point is the only glow
-    for kind, fills in (("flade", 1), ("kant", 0)):
+    for kind in ("flade", "kant"):
         x, y = page.evaluate("""(kind) => { const r = document.querySelector('#view canvas').getBoundingClientRect();
           for (let x = r.left + 40; x < r.right - 40; x += 5) for (let y = r.top + 40; y < r.bottom - 40; y += 5) {
             const s = __bim.measure.snapAt(x, y); if (s && s.kind === kind) return [x, y]; }
           return null; }""", kind)
         page.mouse.move(x + 30, y + 30)
         page.mouse.move(x, y)
-        page.wait_for_function(f"__bim.measure.hover && __bim.measure.hover.kind === '{kind}' && __bim.measure.glow.children.length"
-                               f" && __bim.measure.glow.children.filter(o => o.isMesh && !o.isLineSegments2).length === {fills}",
-                               timeout=10_000)
+        page.wait_for_function(f"__bim.measure.hover && __bim.measure.hover.kind === '{kind}' && __bim.measure.glow.children.length === 2"
+                               " && __bim.measure.glow.children.every(o => o.isLineSegments2)", timeout=10_000)
+        segments = page.evaluate("__bim.measure.glow.children[0].geometry.instanceCount")
+        assert segments >= (3 if kind == "flade" else 1)       # a face has at least a triangle's rim
     page.mouse.click(x, y)
     page.wait_for_function("!!__bim.measure.a", timeout=10_000)
     page.keyboard.press("Escape")                              # first Esc drops the measurement …
