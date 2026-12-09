@@ -1,4 +1,0 @@
----
-byg-bim: minor
----
-Telefonvisningen (`/byg-bim:publish`, `bim.py snapshot`) viser nu også sagens åbne forslag, så et forslag kan ses på telefonen, før det godkendes ved computeren. Siden åbner i hovedmodellen og har en modelvælger; i et forslag er nyt grønt, ændret orange, nedrives og fjernet rødt, *Highlight* gør det uændrede gennemsigtigt, en liste viser ændringerne, og et mærke på modellen siger hele tiden, at forslaget ikke er godkendt. Siden er stadig skrivebeskyttet. Hvert forslag ligger i sin egen fil (`proposal-<navn>.json`) og hentes først, når det vælges, så første indlæsning er uændret; `--single` lægger alt i én `index.html`. Et forslag, der ikke kan bygges, udelades og nævnes i udskriften. Skill `publish` offentliggør hele filsættet og fjerner filer for forslag, der ikke længere findes, og `propose` minder nu også om at opdatere en offentliggjort visning.
